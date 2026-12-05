@@ -163,9 +163,6 @@ async function main() {
   console.log('      Crafted by Code & Chaos           ');
   console.log('========================================\n');
 
-  // Archive any older binaries left in release/ to old_versions/
-  archivePreviousReleases();
-
   // 1. Read package.json
   const pkgPath = path.join(rootDir, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
@@ -216,6 +213,9 @@ async function main() {
     console.log(`\n✅ Dry run completed successfully. Version ${targetVersion} is ready for release.`);
     process.exit(0);
   }
+
+  // Archive any older binaries left in release/ to old_versions/
+  archivePreviousReleases();
 
   // 4. Update package.json, tauri.conf.json, and Cargo.toml
   pkg.version = targetVersion;
