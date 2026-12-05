@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Release Version Tag (e.g. v1.0.1)'
+        description: 'Release Version Tag (e.g. v3.0.1)'
         required: false
         default: ''
 
@@ -15,10 +15,9 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build & Publish Release
+  build-windows:
+    name: Build Windows (Setup & Portable)
     runs-on: windows-latest
-
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -31,51 +30,101 @@ jobs:
           node-version: 22
           cache: 'npm'
 
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Install Dependencies
         run: npm install
 
-      - name: Compile & Build Frontend + Electron
-        run: npm run build
+      - name: Build Windows Tauri App
+        run: npx tauri build --bundles nsis
 
-      - name: Package Windows Binaries (Installer & Portable)
-        run: npx electron-builder --win --publish never
-
-      - name: Ensure Dynamic Release Notes
+      - name: Stage Windows Binaries
         shell: pwsh
         run: |
-          if (!(Test-Path "RELEASE_NOTES.md")) {
-            $tag = "${{ github.ref_name || inputs.release_version }}"
-            $content = @"
-          # 🚀 D-Deck Release $tag
-          > **Futuristic Desktop HUD Widget & Personal Command Center**
-          > Built by **Code & Chaos** — *We Built Stuff*
-          > Official Studio: [codeandchaos.dpdns.org](https://codeandchaos.dpdns.org/)
+          $tag = "${{ github.ref_name || inputs.release_version }}"
+          $ver = $tag -replace '^v', ''
+          New-Item -ItemType Directory -Force -Path "release/windows" | Out-Null
+          Copy-Item "src-tauri/target/release/d-deck.exe" "release/windows/D-Deck-Portable-$ver.exe" -Force
+          Copy-Item "src-tauri/target/release/bundle/nsis/*-setup.exe" "release/windows/D-Deck-Setup-$ver.exe" -Force
 
-          ---
+      - name: Upload Windows Binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: d-deck-windows
+          path: release/windows/*.exe
 
-          ### ✨ Key Highlights in this Build
-          - Official update release for D-Deck personal command center.
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-          ---
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
 
-          ### 📦 Downloads & Binaries
-          | File | Description | Download |
-          | :--- | :--- | :--- |
-          | **Windows Installer** | Recommended for Windows 10/11 with desktop shortcut & auto-start | D-Deck-Setup-*.exe |
-          | **Windows Portable** | Zero installation single executable, runs immediately from USB or folder | D-Deck-Portable-*.exe |
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
 
-          ---
-          *Open Source • MIT License • Crafted by [Code & Chaos](https://codeandchaos.dpdns.org/)*
-          "@
-            Set-Content -Path "RELEASE_NOTES.md" -Value $content -Encoding utf8
-          }
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK & Build Tools
+        run: sdkmanager --install "ndk;27.1.12297006" "build-tools;35.0.1" "platforms;android-35"
+
+      - name: Setup Rust & Android Target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install Dependencies
+        run: npm install
+
+      - name: Build Android APK
+        env:
+          NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.1.12297006
+        run: |
+          npx tauri android build --apk --target aarch64
+          mkdir -p release/android
+          TAG="${{ github.ref_name || inputs.release_version }}"
+          VER="${TAG#v}"
+          APK_PATH=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          cp "$APK_PATH" "release/android/D-Deck-Android-${VER}.apk"
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: d-deck-android
+          path: release/android/*.apk
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Download Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            release/D-Deck-Setup-*.exe
-            release/D-Deck-Portable-*.exe
+            artifacts/d-deck-windows/*.exe
+            artifacts/d-deck-android/*.apk
           body_path: RELEASE_NOTES.md
           generate_release_notes: true
           draft: false

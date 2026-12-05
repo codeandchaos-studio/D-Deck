@@ -1,86 +1,48 @@
 {
   "name": "d-deck",
-  "version": "2.3.3",
-  "description": "D-Deck: Futuristic Desktop Widget & Life Command Center for Windows & macOS",
-  "main": "dist-electron/electron/main.js",
+  "version": "3.0.0",
+  "type": "module",
+  "description": "D-Deck: Lightweight Desktop Widget & Mobile Task App for Windows & Android",
   "author": "Code & Chaos <https://codeandchaos.dpdns.org/>",
   "homepage": "https://codeandchaos.dpdns.org/",
   "repository": "https://github.com/codeandchaos-studio/D-Deck",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build && tsc -p tsconfig.electron.json",
-    "electron:dev": "concurrently -k \"vite\" \"wait-on tcp:5173 && tsc -p tsconfig.electron.json --watch\" \"wait-on dist-electron/main.js && electron .\"",
-    "start": "electron .",
-    "pack:win": "npm run build && electron-builder --win --dir",
-    "dist:win": "npm run build && electron-builder --win portable",
+    "build": "tsc && vite build",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "build:win": "tauri build --runner cargo",
+    "build:android": "tauri android build --apk",
     "release": "node scripts/release.mjs",
     "release:patch": "node scripts/release.mjs patch",
     "release:minor": "node scripts/release.mjs minor",
     "release:major": "node scripts/release.mjs major"
   },
   "dependencies": {
-    "canvas-confetti": "^1.9.4",
+    "@tauri-apps/api": "^2.9.0",
+    "@tauri-apps/plugin-dialog": "^2.4.2",
+    "@tauri-apps/plugin-fs": "^2.4.4",
+    "@tauri-apps/plugin-notification": "^2.3.3",
+    "@tauri-apps/plugin-shell": "^2.3.3",
     "clsx": "^2.1.1",
     "lucide-react": "^1.16.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "tailwind-merge": "^3.0.2"
+    "tailwind-merge": "^3.0.2",
+    "three": "^0.187.0"
   },
   "devDependencies": {
-    "@types/canvas-confetti": "^1.9.0",
+    "@tauri-apps/cli": "^2.9.4",
     "@types/node": "^22.13.10",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
-    "concurrently": "^9.1.2",
-    "cross-env": "^7.0.3",
-    "electron": "^35.0.0",
-    "electron-builder": "^25.1.8",
     "postcss": "^8.5.3",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.3",
-    "vite": "^6.2.0",
-    "wait-on": "^8.0.2"
-  },
-  "build": {
-    "appId": "com.dharshan.ddeck",
-    "productName": "D-Deck",
-    "compression": "maximum",
-    "directories": {
-      "output": "release"
-    },
-    "win": {
-      "target": [
-        "nsis",
-        "portable"
-      ],
-      "icon": "public/icon.ico"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "artifactName": "D-Deck-Setup-${version}.${ext}"
-    },
-    "portable": {
-      "artifactName": "D-Deck-Portable-${version}.${ext}"
-    },
-    "files": [
-      "dist/**/*",
-      "dist-electron/**/*",
-      "public/**/*"
-    ],
-    "extraResources": [
-      {
-        "from": "public",
-        "to": "public",
-        "filter": [
-          "**/*"
-        ]
-      }
-    ]
+    "vite": "^6.2.0"
   }
 }

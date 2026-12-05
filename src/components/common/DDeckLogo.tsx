@@ -6,32 +6,34 @@ interface DDeckLogoProps {
   size?: 'sm' | 'md' | 'lg';
   variant?: 'icon' | 'full';
   showText?: boolean;
+  textColor?: string;
 }
 
-export const DDeckLogo: React.FC<DDeckLogoProps> = ({ 
-  size = 'md', 
+export const DDeckLogo: React.FC<DDeckLogoProps> = ({
+  size = 'md',
   variant = 'icon',
-  showText = true 
+  showText = true,
+  textColor,
 }) => {
   if (variant === 'full') {
     const fullSizeMap = {
       sm: 'h-8',
-      md: 'h-11',
+      md: 'h-12',
       lg: 'h-16',
     };
     return (
       <div className="flex items-center select-none">
-        <img 
-          src={logoImg} 
-          alt="D-Deck" 
-          className={`${fullSizeMap[size]} w-auto object-contain drop-shadow-md`} 
+        <img
+          src={logoImg}
+          alt="D-Deck"
+          className={`${fullSizeMap[size]} w-auto object-contain drop-shadow-md`}
         />
       </div>
     );
   }
 
   const iconSizeMap = {
-    sm: 'w-6 h-6',
+    sm: 'w-5 h-5',
     md: 'w-7 h-7',
     lg: 'w-9 h-9',
   };
@@ -44,15 +46,18 @@ export const DDeckLogo: React.FC<DDeckLogoProps> = ({
 
   return (
     <div className="flex items-center gap-2 select-none">
-      <div className={`${iconSizeMap[size]} flex items-center justify-center flex-shrink-0`}>
-        <img 
-          src={iconImg} 
-          alt="D" 
-          className="w-full h-full object-contain drop-shadow-sm" 
+      <div className={`${iconSizeMap[size]} flex items-center justify-center flex-shrink-0 rounded-lg overflow-hidden`}>
+        <img
+          src={iconImg}
+          alt="D-Deck"
+          className="w-full h-full object-contain"
         />
       </div>
       {showText && (
-        <span className={`font-bold text-zinc-100 tracking-tight font-sans ${textMap[size]}`}>
+        <span
+          className={`font-semibold tracking-tight ${textMap[size]}`}
+          style={{ color: textColor || 'inherit' }}
+        >
           D-Deck
         </span>
       )}

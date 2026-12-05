@@ -1,0 +1,315 @@
+import React, { useState, useRef, useLayoutEffect } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Maximize2,
+  Pin,
+  PinOff,
+  X,
+  Bell,
+} from 'lucide-react';
+import type { DeckData, TaskItem, ThemeKey } from '../types';
+import { THEMES } from '../themes';
+import { DDeckLogo } from './common/DDeckLogo';
+import { ThreeAmbientCanvas } from './ThreeAmbientCanvas';
+import { setWidgetCompactHeight } from '../services/platform';
+import { sfx } from '../services/audio';
+
+interface WidgetViewProps {
+  data: DeckData;
+  onAddTask: (listId: string, title: string) => void;
+  onToggleTask: (taskId: string) => void;
+  onDeleteTask: (taskId: string) => void;
+  onExpandToApp: () => void;
+  onToggleAlwaysOnTop: () => void;
+  onToggleCollapsed: () => void;
+  onChangeTheme: (theme: ThemeKey) => void;
+  onCloseToTray: () => void;
+}
+
+const ITEMS_PER_PAGE = 3;
+
+export const WidgetView: React.FC<WidgetViewProps> = ({
+  data,
+  onAddTask,
+  onToggleTask,
+  onDeleteTask,
+  onExpandToApp,
+  onToggleAlwaysOnTop,
+  onToggleCollapsed,
+  onCloseToTray,
+}) => {
+  const [selectedListId, setSelectedListId] = useState<string>(data.lists[0]?.id || 'inbox');
+  const [quickInput, setQuickInput] = useState('');
+  const [page, setPage] = useState(0);
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const lastHeightRef = useRef<number>(0);
+
+  const theme = THEMES[data.settings.theme] || THEMES.obsidian;
+  const collapsed = data.settings.widgetCollapsed;
+
+  // Resolve current slice — strict max 3 visible items so desktop stays compact
+  const filteredTasks: TaskItem[] =
+    selectedListId === '__reminders'
+      ? data.tasks.filter((t) => t.dueTime || t.dueDate)
+      : data.tasks.filter((t) => t.listId === selectedListId);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTasks.length / ITEMS_PER_PAGE));
+  const safePage = Math.min(page, totalPages - 1);
+  const visibleSlice = filteredTasks.slice(
+    safePage * ITEMS_PER_PAGE,
+    safePage * ITEMS_PER_PAGE + ITEMS_PER_PAGE
+  );
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const sync = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > 0 && Math.abs(h - lastHeightRef.current) >= 2) {
+        lastHeightRef.current = h;
+        setWidgetCompactHeight(h);
+      }
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [collapsed, visibleSlice.length, selectedListId]);
+
+  const handleQuickSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickInput.trim()) return;
+    const targetList = selectedListId === '__reminders' ? data.lists[0]?.id || 'inbox' : selectedListId;
+    sfx.playClick();
+    onAddTask(targetList, quickInput.trim());
+    setQuickInput('');
+    setPage(0);
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative w-full rounded-xl overflow-hidden flex flex-col transition-colors duration-200"
+      style={{
+        background: theme.surfaceBg,
+        color: theme.text,
+        border: `1px solid ${theme.border}`,
+        backdropFilter: `blur(${theme.blurPx}px) saturate(140%)`,
+        boxShadow: '0 18px 42px rgba(0,0,0,0.45)',
+      }}
+    >
+      <ThreeAmbientCanvas
+        colorA={theme.threeColorA}
+        colorB={theme.threeColorB}
+        opacity={theme.isLight ? 0.08 : 0.18}
+      />
+
+      {/* Compact Drag Header */}
+      <div
+        data-tauri-drag-region
+        className="relative z-10 flex items-center justify-between px-2.5 py-2 border-b cursor-move"
+        style={{ borderColor: theme.border, background: theme.sidebarBg }}
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
+          <DDeckLogo size="sm" showText={false} />
+          <select
+            value={selectedListId}
+            onChange={(e) => {
+              sfx.playClick();
+              setSelectedListId(e.target.value);
+              setPage(0);
+            }}
+            className="bg-transparent text-xs font-semibold focus:outline-none cursor-pointer truncate max-w-[130px]"
+            style={{ color: theme.text }}
+          >
+            {data.lists.map((l) => (
+              <option key={l.id} value={l.id} style={{ background: '#18181B', color: '#FAFAFA' }}>
+                {l.icon} {l.name} ({data.tasks.filter((t) => t.listId === l.id).length})
+              </option>
+            ))}
+            <option value="__reminders" style={{ background: '#18181B', color: '#FAFAFA' }}>
+              🔔 Reminders ({data.tasks.filter((t) => t.dueTime || t.dueDate).length})
+            </option>
+          </select>
+        </div>
+
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            onClick={() => {
+              sfx.playClick();
+              onToggleAlwaysOnTop();
+            }}
+            className="p-1 rounded-md transition-opacity opacity-75 hover:opacity-100"
+            title={data.settings.alwaysOnTop ? 'Pinned on top' : 'Unpinned'}
+          >
+            {data.settings.alwaysOnTop ? (
+              <Pin className="w-3 h-3" style={{ color: theme.accent }} />
+            ) : (
+              <PinOff className="w-3 h-3" />
+            )}
+          </button>
+
+          <button
+            onClick={() => {
+              sfx.playClick();
+              onToggleCollapsed();
+            }}
+            className="p-1 rounded-md opacity-75 hover:opacity-100"
+            title={collapsed ? 'Show items' : 'Collapse to compact bar'}
+          >
+            {collapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+          </button>
+
+          <button
+            onClick={() => {
+              sfx.playClick();
+              onExpandToApp();
+            }}
+            className="p-1 rounded-md opacity-75 hover:opacity-100"
+            title="Open Windows App"
+          >
+            <Maximize2 className="w-3 h-3" />
+          </button>
+
+          <button
+            onClick={() => {
+              sfx.playClick();
+              onCloseToTray();
+            }}
+            className="p-1 rounded-md opacity-65 hover:opacity-100 hover:text-rose-400"
+            title="Hide to tray"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Ultra-Compact Body (Hidden when collapsed into 38px bar) */}
+      {!collapsed && (
+        <div className="relative z-10 p-2.5 space-y-2">
+          {/* 1-Line Quick Add */}
+          <form onSubmit={handleQuickSubmit}>
+            <input
+              type="text"
+              value={quickInput}
+              onChange={(e) => setQuickInput(e.target.value)}
+              placeholder="+ Add item, press Enter..."
+              className="w-full px-2.5 py-1.5 rounded-lg text-xs focus:outline-none transition-colors"
+              style={{
+                background: theme.inputBg,
+                color: theme.text,
+                border: `1px solid ${theme.border}`,
+              }}
+            />
+          </form>
+
+          {/* Max 3-Item Slice */}
+          {visibleSlice.length === 0 ? (
+            <div className="py-2 text-center text-[11px]" style={{ color: theme.mutedText }}>
+              Empty list — type above to add
+            </div>
+          ) : (
+            <div className="space-y-1">
+              {visibleSlice.map((task) => (
+                <div
+                  key={task.id}
+                  onClick={() => {
+                    if (!task.completed) sfx.playComplete();
+                    else sfx.playClick();
+                    onToggleTask(task.id);
+                  }}
+                  className="group flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition-all"
+                  style={{
+                    background: theme.cardBg,
+                    border: `1px solid ${theme.border}`,
+                  }}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div
+                      className="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center shrink-0 transition-all"
+                      style={{
+                        borderColor: task.completed ? '#10B981' : theme.mutedText,
+                        background: task.completed ? '#10B981' : 'transparent',
+                        color: '#09090B',
+                      }}
+                    >
+                      {task.completed && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                    </div>
+                    <span
+                      className={`text-xs truncate ${
+                        task.completed ? 'line-through opacity-45' : ''
+                      }`}
+                    >
+                      {task.title}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {(task.dueTime || task.dueDate) && (
+                      <Bell className="w-2.5 h-2.5" style={{ color: theme.accent }} />
+                    )}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        sfx.playClick();
+                        onDeleteTask(task.id);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 p-0.5 text-rose-400"
+                      title="Delete"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Compact Paging Footer */}
+          <div
+            className="pt-1.5 border-t flex items-center justify-between text-[10px]"
+            style={{ borderColor: theme.border, color: theme.mutedText }}
+          >
+            <span>
+              {filteredTasks.length === 0
+                ? '0 items'
+                : `${safePage * ITEMS_PER_PAGE + 1}–${Math.min(
+                    (safePage + 1) * ITEMS_PER_PAGE,
+                    filteredTasks.length
+                  )} of ${filteredTasks.length}`}
+            </span>
+            {totalPages > 1 && (
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => {
+                    sfx.playClick();
+                    setPage((p) => Math.max(0, p - 1));
+                  }}
+                  disabled={safePage === 0}
+                  className="p-0.5 rounded disabled:opacity-30 hover:opacity-100"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => {
+                    sfx.playClick();
+                    setPage((p) => Math.min(totalPages - 1, p + 1));
+                  }}
+                  disabled={safePage >= totalPages - 1}
+                  className="p-0.5 rounded disabled:opacity-30 hover:opacity-100"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

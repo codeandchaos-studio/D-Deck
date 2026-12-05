@@ -1,10 +1,10 @@
-// Audio feedback system
+import type { ReminderSoundPreset } from '../types';
+
 class SoundEffects {
   private ctx: AudioContext | null = null;
   private enabled: boolean = true;
   private customSoundPath: string | null = null;
-
-  constructor() {}
+  private preset: ReminderSoundPreset = 'fluent';
 
   private initCtx() {
     if (!this.ctx && typeof window !== 'undefined') {
@@ -14,12 +14,16 @@ class SoundEffects {
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      this.ctx.resume().catch(() => {});
     }
   }
 
   public setEnabled(flag: boolean) {
     this.enabled = flag;
+  }
+
+  public setPreset(preset: ReminderSoundPreset) {
+    this.preset = preset;
   }
 
   public setCustomSoundPath(path?: string | null) {
@@ -31,21 +35,18 @@ class SoundEffects {
     try {
       this.initCtx();
       if (!this.ctx) return;
+      const now = this.ctx.currentTime;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
-
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(800, this.ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(400, this.ctx.currentTime + 0.04);
-
-      gain.gain.setValueAtTime(0.08, this.ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.04);
-
+      osc.frequency.setValueAtTime(760, now);
+      osc.frequency.exponentialRampToValueAtTime(380, now + 0.035);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
       osc.connect(gain);
       gain.connect(this.ctx.destination);
-
-      osc.start();
-      osc.stop(this.ctx.currentTime + 0.04);
+      osc.start(now);
+      osc.stop(now + 0.035);
     } catch {}
   }
 
@@ -55,87 +56,88 @@ class SoundEffects {
       this.initCtx();
       if (!this.ctx) return;
       const now = this.ctx.currentTime;
-
-      const freqs = [523.25, 659.25, 783.99, 1046.50];
+      const freqs = [523.25, 659.25, 783.99];
       freqs.forEach((freq, idx) => {
         if (!this.ctx) return;
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
-
         osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.05);
-
-        gain.gain.setValueAtTime(0.12, now + idx * 0.05);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.05 + 0.22);
-
+        osc.frequency.setValueAtTime(freq, now + idx * 0.045);
+        gain.gain.setValueAtTime(0.09, now + idx * 0.045);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.045 + 0.18);
         osc.connect(gain);
         gain.connect(this.ctx.destination);
-
-        osc.start(now + idx * 0.05);
-        osc.stop(now + idx * 0.05 + 0.22);
+        osc.start(now + idx * 0.045);
+        osc.stop(now + idx * 0.045 + 0.18);
       });
     } catch {}
   }
 
-  // Crisp dual-tone synthetic electronic chime (0 KB bundle footprint)
-  public playSyntheticChime() {
+  public playPresetChime(presetOverride?: ReminderSoundPreset) {
+    const active = presetOverride || this.preset;
     try {
       this.initCtx();
       if (!this.ctx) return;
       const now = this.ctx.currentTime;
 
-      // Harmonic dual-tone bell: A5 (880Hz) followed by E6 (1318.5Hz) with acoustic resonance
-      const tones = [
-        { freq: 880, start: 0, dur: 0.35, gain: 0.16 },
-        { freq: 1318.51, start: 0.12, dur: 0.55, gain: 0.20 },
-        { freq: 1760, start: 0.16, dur: 0.65, gain: 0.10 }
-      ];
+      const profiles: Record<string, Array<{ freq: number; start: number; dur: number; gain: number; type: OscillatorType }>> = {
+        fluent: [
+          { freq: 587.33, start: 0, dur: 0.25, gain: 0.14, type: 'sine' },
+          { freq: 880.0, start: 0.11, dur: 0.45, gain: 0.16, type: 'sine' },
+        ],
+        crystal: [
+          { freq: 1046.5, start: 0, dur: 0.3, gain: 0.12, type: 'triangle' },
+          { freq: 1318.51, start: 0.1, dur: 0.4, gain: 0.14, type: 'sine' },
+          { freq: 1567.98, start: 0.2, dur: 0.5, gain: 0.10, type: 'sine' },
+        ],
+        pulse: [
+          { freq: 660, start: 0, dur: 0.14, gain: 0.15, type: 'triangle' },
+          { freq: 660, start: 0.18, dur: 0.14, gain: 0.15, type: 'triangle' },
+          { freq: 880, start: 0.36, dur: 0.35, gain: 0.16, type: 'sine' },
+        ],
+      };
 
-      tones.forEach(t => {
+      const tones = profiles[active] || profiles.fluent;
+      tones.forEach((t) => {
         if (!this.ctx) return;
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
-
-        osc.type = 'sine';
+        osc.type = t.type;
         osc.frequency.setValueAtTime(t.freq, now + t.start);
-
         gain.gain.setValueAtTime(t.gain, now + t.start);
         gain.gain.exponentialRampToValueAtTime(0.001, now + t.start + t.dur);
-
         osc.connect(gain);
         gain.connect(this.ctx.destination);
-
         osc.start(now + t.start);
         osc.stop(now + t.start + t.dur);
       });
     } catch {}
   }
 
-  // Plays custom user audio file if available, or falls back to synthetic chime
-  public playReminderChime(overridePath?: string) {
+  public playReminderChime(overridePath?: string, presetOverride?: ReminderSoundPreset) {
     if (!this.enabled) return;
-
+    const activePreset = presetOverride || this.preset;
     const soundFile = overridePath || this.customSoundPath;
-    if (soundFile) {
+
+    if (activePreset === 'custom' && soundFile) {
       try {
-        const safeUrl = soundFile.startsWith('file://') ? soundFile : `file:///${soundFile.replace(/\\/g, '/')}`;
+        const safeUrl = soundFile.startsWith('http') || soundFile.startsWith('asset:')
+          ? soundFile
+          : `file:///${soundFile.replace(/\\/g, '/')}`;
         const audio = new Audio(safeUrl);
-        audio.volume = 0.95;
+        audio.volume = 0.9;
         const promise = audio.play();
         if (promise !== undefined) {
-          promise.catch(() => {
-            // If custom file was deleted or moved, gracefully fallback to synth chime
-            this.playSyntheticChime();
-          });
+          promise.catch(() => this.playPresetChime('fluent'));
           return;
         }
       } catch {
-        this.playSyntheticChime();
+        this.playPresetChime('fluent');
         return;
       }
     }
 
-    this.playSyntheticChime();
+    this.playPresetChime(activePreset);
   }
 }
 

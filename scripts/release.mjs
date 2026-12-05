@@ -140,10 +140,11 @@ function generateReleaseNotes(targetVersion, customNotes = '') {
 
   notes += `\n---\n\n`;
   notes += `### 📦 Downloads & Binaries\n`;
-  notes += `| File | Description | Download |\n`;
+  notes += `| Platform | File | Description |\n`;
   notes += `| :--- | :--- | :--- |\n`;
-  notes += `| **Windows Installer** | Recommended for Windows 10/11 with desktop shortcut & auto-start | \`D-Deck-Setup-${targetVersion}.exe\` |\n`;
-  notes += `| **Windows Portable** | Zero installation single executable, runs immediately from USB or folder | \`D-Deck-Portable-${targetVersion}.exe\` |\n\n`;
+  notes += `| **Windows Installer** | \`D-Deck-Setup-${targetVersion}.exe\` | Recommended Windows installer with desktop shortcut & auto-start |\n`;
+  notes += `| **Windows Portable** | \`D-Deck-Portable-${targetVersion}.exe\` | Single standalone executable, runs immediately from any folder |\n`;
+  notes += `| **Android APK** | \`D-Deck-Android-${targetVersion}.apk\` | Native Android mobile app with Home/Lock screen widget & reminders |\n\n`;
   notes += `---\n`;
   notes += `*Open Source • MIT License • Crafted by [Code & Chaos](https://codeandchaos.dpdns.org/)*\n`;
 
@@ -206,10 +207,23 @@ async function main() {
     process.exit(0);
   }
 
-  // 4. Update package.json
+  // 4. Update package.json, tauri.conf.json, and Cargo.toml
   pkg.version = targetVersion;
   fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
-  console.log(`\n✅ Updated package.json version to ${targetVersion}`);
+
+  const tauriConfPath = path.join(rootDir, 'src-tauri', 'tauri.conf.json');
+  if (fs.existsSync(tauriConfPath)) {
+    const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
+    tauriConf.version = targetVersion;
+    fs.writeFileSync(tauriConfPath, JSON.stringify(tauriConf, null, 2) + '\n', 'utf8');
+  }
+
+  const cargoPath = path.join(rootDir, 'src-tauri', 'Cargo.toml');
+  if (fs.existsSync(cargoPath)) {
+    const cargoRaw = fs.readFileSync(cargoPath, 'utf8');
+    fs.writeFileSync(cargoPath, cargoRaw.replace(/^version\s*=\s*"[^"]+"/m, `version = "${targetVersion}"`), 'utf8');
+  }
+  console.log(`\n✅ Updated package.json & Tauri versions to ${targetVersion}`);
 
   // 5. Generate dynamic Release Notes for this specific build
   console.log(`📄 Generating dynamic RELEASE_NOTES.md for ${tagName}...`);

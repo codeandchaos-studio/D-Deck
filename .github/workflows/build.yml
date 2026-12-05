@@ -1,4 +1,4 @@
-name: Build and Release D-Deck
+name: Build D-Deck
 
 on:
   push:
@@ -8,7 +8,6 @@ on:
 jobs:
   build-windows:
     runs-on: windows-latest
-
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -16,20 +15,27 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Install Dependencies
-        run: npm ci
+        run: npm install
 
-      - name: Build Application
-        run: npm run build
+      - name: Build Windows App & Installer
+        run: npx tauri build --bundles nsis
 
-      - name: Package Windows Binary
-        run: npm run dist:win
+      - name: Stage Windows Outputs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "release/windows" | Out-Null
+          Copy-Item "src-tauri/target/release/d-deck.exe" "release/windows/D-Deck-Portable.exe" -Force
+          Copy-Item "src-tauri/target/release/bundle/nsis/*-setup.exe" "release/windows/D-Deck-Setup.exe" -Force
 
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: d-deck-windows
-          path: release/*.exe
+          path: release/windows/*

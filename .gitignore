@@ -6,6 +6,15 @@ node_modules/
 # Build and Production
 dist/
 dist-electron/
+src-tauri/target/
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/.kotlin/
+src-tauri/gen/android/build/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/app/src/main/jniLibs/
+src-tauri/gen/android/app/src/main/assets/
+*.jks
+*.keystore
 release/
 old_versions/
 build/
@@ -37,3 +46,6 @@ Desktop.ini
 *.njsproj
 *.sln
 *.sw?
+
+# Standalone Website Repo (separate git repository)
+d-deck-website/

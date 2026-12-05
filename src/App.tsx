@@ -1,408 +1,320 @@
-import React, { useState, useEffect } from 'react';
-import type { Task, Subtask, DeckData, ViewMode, AppSettings, UpdateInfo } from './types';
-import { loadDeckData, saveDeckData, DEFAULT_SETTINGS } from './services/storage';
-import { WidgetView } from './components/widget/WidgetView';
-import { DeckView } from './components/deck/DeckView';
-import { QuickAddPopup } from './components/widget/QuickAddPopup';
-import { PatchNoticePopup } from './components/common/PatchNoticePopup';
-import { PatchNoticeModal } from './components/common/PatchNoticeModal';
-import { EditTaskPopup } from './components/common/EditTaskPopup';
+import React, { useEffect, useState } from 'react';
+import type { ActiveToastReminder, AppSettings, DeckData, TaskItem, ThemeKey, ViewMode } from './types';
+import { THEMES } from './themes';
+import { loadDeckData, saveDeckData } from './services/storage';
+import {
+  closeOrHideNativeWindow,
+  isAndroidDevice,
+  listenNativeModeSwitch,
+  minimizeNativeWindow,
+  sendNativeNotification,
+  setNativeAlwaysOnTop,
+  setNativeWindowMode,
+  setStartupOnBoot,
+} from './services/platform';
 import { sfx } from './services/audio';
-import { checkUpdates, isUpdateDismissed, dismissUpdate } from './services/updater';
+import { WidgetView } from './components/WidgetView';
+import { AppView } from './components/AppView';
+import { NotificationToast } from './components/common/NotificationToast';
 
 export const App: React.FC = () => {
-  // Dedicated rectangular QuickAdd popup window mode
-  const isQuickAddPopup = typeof window !== 'undefined' && window.location.hash.startsWith('#quick-add');
-  if (isQuickAddPopup) {
-    return <QuickAddPopup />;
-  }
+  const [data, setData] = useState<DeckData | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>(isAndroidDevice() ? 'app' : 'app');
+  const [activeToast, setActiveToast] = useState<ActiveToastReminder | null>(null);
 
-  // Dedicated Desktop Patch Notice window mode (desktop screen popup for widget mode)
-  const isPatchNoticePopup = typeof window !== 'undefined' && window.location.hash.startsWith('#patch-notice');
-  if (isPatchNoticePopup) {
-    return <PatchNoticePopup />;
-  }
-
-  // Dedicated Desktop Edit Task window mode (desktop screen popup for widget mode)
-  const isEditTaskPopup = typeof window !== 'undefined' && window.location.hash.startsWith('#edit-task');
-  if (isEditTaskPopup) {
-    return <EditTaskPopup />;
-  }
-
-  const [deckData, setDeckData] = useState<DeckData | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>('widget');
-  const [isLoading, setIsLoading] = useState(true);
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
-  const [isPatchNoticeOpen, setIsPatchNoticeOpen] = useState(false);
-
-  // Load local data on mount and listen for external updates
   useEffect(() => {
-    async function init() {
-      const data = await loadDeckData();
-      setDeckData(data);
-      sfx.setEnabled(data.settings.soundEnabled);
-      sfx.setCustomSoundPath(data.settings.customSoundPath);
+    let unsub: (() => void) | undefined;
 
-      if (window.electronAPI) {
-        try {
-          const initialMode = await window.electronAPI.getWindowMode();
-          setViewMode(initialMode || 'widget');
-        } catch {
-          setViewMode('widget');
-        }
-      }
-      setIsLoading(false);
+    async function init() {
+      const loaded = await loadDeckData();
+      setData(loaded);
+      sfx.setEnabled(loaded.settings.soundEnabled);
+      sfx.setPreset(loaded.settings.notificationSound);
+      sfx.setCustomSoundPath(loaded.settings.customSoundPath);
+
+      unsub = await listenNativeModeSwitch((mode) => {
+        setViewMode(mode);
+      });
     }
     init();
 
-    let unsubData: (() => void) | undefined;
-    let unsubSound: (() => void) | undefined;
-    let unsubUpdate: (() => void) | undefined;
-
-    if (window.electronAPI?.onDataUpdated) {
-      unsubData = window.electronAPI.onDataUpdated((data) => {
-        setDeckData(data);
-        sfx.setEnabled(data.settings.soundEnabled);
-        sfx.setCustomSoundPath(data.settings.customSoundPath);
-      });
-    }
-
-    if (window.electronAPI?.onReminderSound) {
-      unsubSound = window.electronAPI.onReminderSound(() => {
-        sfx.playReminderChime();
-      });
-    }
-
-    if (window.electronAPI?.onUpdateAvailable) {
-      unsubUpdate = window.electronAPI.onUpdateAvailable((info) => {
-        if (info && info.available) {
-          setUpdateInfo(info);
-          if (viewMode === 'deck' && !isUpdateDismissed(info.latestVersion)) {
-            setIsPatchNoticeOpen(true);
-          }
-        }
-      });
-    }
-
-    // Silent background check after initial load
-    const updateTimer = setTimeout(async () => {
-      try {
-        const info = await checkUpdates(false);
-        if (info && info.available) {
-          setUpdateInfo(info);
-          if (viewMode === 'deck' && !isUpdateDismissed(info.latestVersion)) {
-            setIsPatchNoticeOpen(true);
-          }
-        }
-      } catch {}
-    }, 6000);
-
     return () => {
-      clearTimeout(updateTimer);
-      if (unsubData) unsubData();
-      if (unsubSound) unsubSound();
-      if (unsubUpdate) unsubUpdate();
+      if (unsub) unsub();
     };
   }, []);
 
-  // Sync and save changes
-  const updateData = (newData: DeckData) => {
-    setDeckData(newData);
-    saveDeckData(newData);
-  };
+  // Sync audio service whenever settings change
+  useEffect(() => {
+    if (!data) return;
+    sfx.setEnabled(data.settings.soundEnabled);
+    sfx.setPreset(data.settings.notificationSound);
+    sfx.setCustomSoundPath(data.settings.customSoundPath);
+  }, [data?.settings]);
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  // Automatic 3-Stage Reminder Engine (-1m, exact time, repeat every minute until done or snoozed)
+  useEffect(() => {
+    if (!data || !data.settings.notificationsEnabled) return;
 
-  const handleSwitchMode = async (mode: ViewMode) => {
-    setViewMode(mode);
-    if (mode === 'deck' && updateInfo?.available && !isUpdateDismissed(updateInfo.latestVersion)) {
-      setIsPatchNoticeOpen(true);
-    }
-    if (window.electronAPI) {
-      await window.electronAPI.setWindowMode(mode);
-    }
-  };
+    const timer = setInterval(() => {
+      const now = new Date();
+      let mutated = false;
 
-  const handleToggleAlwaysOnTop = async () => {
-    if (!deckData) return;
-    const newFlag = !deckData.settings.alwaysOnTop;
-    const updated = {
-      ...deckData,
-      settings: { ...deckData.settings, alwaysOnTop: newFlag }
-    };
-    updateData(updated);
-    if (window.electronAPI) {
-      await window.electronAPI.setAlwaysOnTop(newFlag);
-    }
-  };
+      const updatedTasks = data.tasks.map((task) => {
+        if (task.completed || !task.reminderEnabled || !task.dueDate || !task.dueTime) {
+          return task;
+        }
 
-  const handleUpdateSettings = async (partialSettings: Partial<AppSettings>) => {
-    if (!deckData) return;
-    const updatedSettings = { ...deckData.settings, ...partialSettings };
-    if (partialSettings.soundEnabled !== undefined) {
-      sfx.setEnabled(partialSettings.soundEnabled);
-    }
-    if (partialSettings.startupOnBoot !== undefined && window.electronAPI) {
-      await window.electronAPI.setStartupOnBoot(partialSettings.startupOnBoot);
-    }
-    updateData({ ...deckData, settings: updatedSettings });
-  };
+        const [y, m, d] = task.dueDate.split('-').map(Number);
+        const [hh, mm] = task.dueTime.split(':').map(Number);
+        if (isNaN(y) || isNaN(m) || isNaN(d) || isNaN(hh) || isNaN(mm)) {
+          return task;
+        }
 
-  const handleAddTask = (taskInput: Omit<Task, 'id' | 'createdAt' | 'completed'>) => {
-    if (!deckData) return;
-    const newTask: Task = {
-      ...taskInput,
-      id: 'task-' + Date.now(),
-      createdAt: new Date().toISOString(),
-      completed: false,
-      reminderStages: {},
-      lastResetDate: taskInput.isRoutine ? (taskInput.dueDate || new Date().toISOString().split('T')[0]) : undefined,
-    };
-    updateData({
-      ...deckData,
-      tasks: [newTask, ...deckData.tasks],
-    });
-  };
+        const target = new Date(y, m - 1, d, hh, mm, 0);
+        const diffSec = Math.round((target.getTime() - now.getTime()) / 1000);
+        const stages = { ...(task.reminderStages || {}) };
 
-  const handleToggleTask = (taskId: string) => {
-    if (!deckData) return;
-    const today = new Date().toISOString().split('T')[0];
-    const updatedTasks = deckData.tasks.map(t => {
-      if (t.id === taskId) {
-        const willBeCompleted = !t.completed;
-        let streak = t.streak || 0;
-        let bestStreak = t.bestStreak || 0;
-        let lastCompletedDate = t.lastCompletedDate;
+        // Stage 1: 1 minute before
+        if (diffSec <= 70 && diffSec >= 20 && !stages.pre1) {
+          stages.pre1 = true;
+          mutated = true;
+          const subtitle = `Upcoming at ${task.dueTime}`;
+          sendNativeNotification('D-Deck (Upcoming in 1m)', task.title);
+          sfx.playReminderChime();
+          setActiveToast({
+            id: `${task.id}-pre1`,
+            taskId: task.id,
+            title: task.title,
+            subtitle,
+            stage: 'pre1',
+          });
+          return { ...task, reminderStages: stages };
+        }
 
-        if (willBeCompleted && t.isRoutine) {
-          if (lastCompletedDate !== today) {
-            streak += 1;
-            bestStreak = Math.max(bestStreak, streak);
-            lastCompletedDate = today;
+        // Stage 2: Exact time
+        if (diffSec <= 15 && diffSec >= -35 && !stages.exact) {
+          stages.exact = true;
+          mutated = true;
+          const subtitle = `Scheduled now (${task.dueTime})`;
+          sendNativeNotification('D-Deck Reminder', `${task.title} (${task.dueTime})`);
+          sfx.playReminderChime();
+          setActiveToast({
+            id: `${task.id}-exact`,
+            taskId: task.id,
+            title: task.title,
+            subtitle,
+            stage: 'exact',
+          });
+          return { ...task, reminderStages: stages };
+        }
 
-            // Trigger celebratory confetti for habit streak milestones!
-            if (streak === 3 || streak === 7 || streak % 10 === 0) {
-              import('canvas-confetti').then((confettiModule) => {
-                const confetti = confettiModule.default || confettiModule;
-                confetti({
-                  particleCount: 75,
-                  spread: 60,
-                  origin: { y: 0.65 }
-                });
-              }).catch(() => {});
-            }
+        // Stage 3: Repeat every minute while pending
+        if (diffSec <= -45) {
+          const overdueMin = Math.floor(Math.abs(diffSec) / 60);
+          if (overdueMin >= 1 && stages.lastMinuteNotified !== overdueMin) {
+            stages.lastMinuteNotified = overdueMin;
+            mutated = true;
+            const subtitle = `${overdueMin}m overdue — tap Done or +10m Snooze`;
+            sendNativeNotification(`D-Deck Reminder (+${overdueMin}m)`, task.title);
+            sfx.playReminderChime();
+            setActiveToast({
+              id: `${task.id}-od-${overdueMin}`,
+              taskId: task.id,
+              title: task.title,
+              subtitle,
+              stage: 'overdue',
+            });
+            return { ...task, reminderStages: stages };
           }
         }
 
-        return {
-          ...t,
-          completed: willBeCompleted,
-          completedAt: willBeCompleted ? new Date().toISOString() : undefined,
-          streak,
-          bestStreak,
-          lastCompletedDate,
-        };
-      }
-      return t;
-    });
-    updateData({ ...deckData, tasks: updatedTasks });
-  };
-
-  const handleToggleFocusTask = (taskId: string) => {
-    if (!deckData) return;
-    sfx.playClick();
-    const updatedTasks = deckData.tasks.map(t => {
-      if (t.id === taskId) {
-        return {
-          ...t,
-          isFocusToday: !t.isFocusToday,
-        };
-      }
-      return t;
-    });
-    updateData({ ...deckData, tasks: updatedTasks });
-  };
-
-  const handleSnoozeTask = async (taskId: string, minutes: number) => {
-    if (window.electronAPI?.snoozeTaskReminder) {
-      await window.electronAPI.snoozeTaskReminder(taskId, minutes);
-    } else if (deckData) {
-      sfx.playClick();
-      const now = new Date();
-      const snoozedDate = new Date(now.getTime() + minutes * 60 * 1000);
-      const hh = String(snoozedDate.getHours()).padStart(2, '0');
-      const mm = String(snoozedDate.getMinutes()).padStart(2, '0');
-      const updatedTasks = deckData.tasks.map(t => {
-        if (t.id === taskId) {
-          return {
-            ...t,
-            dueTime: `${hh}:${mm}`,
-            dueDate: snoozedDate.toISOString().split('T')[0],
-            reminderStages: {},
-          };
-        }
-        return t;
+        return task;
       });
-      updateData({ ...deckData, tasks: updatedTasks });
-    }
-  };
 
-  const handleSetZenMode = async (zenUntil: number | null) => {
-    sfx.playClick();
-    if (window.electronAPI?.setZenMode) {
-      await window.electronAPI.setZenMode(zenUntil);
-    } else if (deckData) {
-      updateData({
-        ...deckData,
-        settings: { ...deckData.settings, zenUntil }
-      });
-    }
-  };
-
-  const handleDeleteTask = (taskId: string) => {
-    if (!deckData) return;
-    sfx.playClick();
-    const updatedTasks = deckData.tasks.filter(t => t.id !== taskId);
-    updateData({ ...deckData, tasks: updatedTasks });
-  };
-
-  const handleToggleSubtask = (taskId: string, subtaskId: string) => {
-    if (!deckData) return;
-    sfx.playClick();
-    const updatedTasks = deckData.tasks.map(t => {
-      if (t.id === taskId) {
-        const updatedSubs = t.subtasks.map(sub => 
-          sub.id === subtaskId ? { ...sub, completed: !sub.completed } : sub
-        );
-        return { ...t, subtasks: updatedSubs };
+      if (mutated) {
+        const next = { ...data, tasks: updatedTasks };
+        setData(next);
+        saveDeckData(next);
       }
-      return t;
-    });
-    updateData({ ...deckData, tasks: updatedTasks });
+    }, 5000);
+
+    return () => clearInterval(timer);
+  }, [data]);
+
+  const commitData = (next: DeckData) => {
+    setData(next);
+    saveDeckData(next);
   };
 
-  const handleUpdateTask = (updatedTask: Task) => {
-    if (!deckData) return;
-    const updatedTasks = deckData.tasks.map(t => t.id === updatedTask.id ? updatedTask : t);
-    updateData({ ...deckData, tasks: updatedTasks });
-  };
-
-  const handleAddSubtask = (taskId: string, title: string, dueTime?: string, dueDate?: string) => {
-    if (!deckData || !title.trim()) return;
-    const newSub: Subtask = {
-      id: 'st-' + Date.now(),
-      title: title.trim(),
-      completed: false,
-      dueDate,
-      dueTime,
-    };
-    const updatedTasks = deckData.tasks.map(t => {
-      if (t.id === taskId) {
-        return {
-          ...t,
-          subtasks: [...(t.subtasks || []), newSub],
-        };
-      }
-      return t;
-    });
-    updateData({ ...deckData, tasks: updatedTasks });
-  };
-
-  const handleDeleteSubtask = (taskId: string, subtaskId: string) => {
-    if (!deckData) return;
-    const updatedTasks = deckData.tasks.map(t => {
-      if (t.id === taskId) {
-        return {
-          ...t,
-          subtasks: (t.subtasks || []).filter(s => s.id !== subtaskId),
-        };
-      }
-      return t;
-    });
-    updateData({ ...deckData, tasks: updatedTasks });
-  };
-
-  const handleMinimize = () => {
-    if (window.electronAPI) {
-      window.electronAPI.minimizeWindow();
-    }
-  };
-
-  const handleClose = () => {
-    if (window.electronAPI) {
-      window.electronAPI.closeWindow();
-    }
-  };
-
-  if (isLoading || !deckData) {
+  if (!data) {
     return (
-      <div className="w-[280px] h-[160px] flex items-center justify-center glass-surface text-white/80 font-mono text-xs rounded-2xl shadow-2xl">
-        <div className="flex flex-col items-center gap-2">
-          <div className="w-5 h-5 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
-          <span className="text-white font-semibold">Loading D-Deck...</span>
-        </div>
+      <div className="w-full h-full flex items-center justify-center bg-[#0C0D11] text-white text-xs">
+        Loading D-Deck...
       </div>
     );
   }
 
+  const activeTheme = THEMES[data.settings.theme] || THEMES.obsidian;
+
+  const handleAddList = (name: string, icon: string): string => {
+    const id = 'list-' + Date.now();
+    const next: DeckData = {
+      ...data,
+      lists: [...data.lists, { id, name, icon, createdAt: new Date().toISOString() }],
+    };
+    commitData(next);
+    return id;
+  };
+
+  const handleDeleteList = (listId: string) => {
+    const next: DeckData = {
+      ...data,
+      lists: data.lists.filter((l) => l.id !== listId),
+      tasks: data.tasks.filter((t) => t.listId !== listId),
+    };
+    commitData(next);
+  };
+
+  const handleAddTask = (listId: string, title: string, dueDate?: string, dueTime?: string) => {
+    const hasSchedule = Boolean(dueDate || dueTime);
+    const resolvedDate = dueDate || (dueTime ? new Date().toISOString().split('T')[0] : undefined);
+    const newItem: TaskItem = {
+      id: 'task-' + Date.now(),
+      listId,
+      title,
+      completed: false,
+      createdAt: new Date().toISOString(),
+      dueDate: resolvedDate,
+      dueTime,
+      reminderEnabled: hasSchedule,
+      reminderStages: {},
+    };
+    commitData({ ...data, tasks: [newItem, ...data.tasks] });
+  };
+
+  const handleUpdateTask = (updated: TaskItem) => {
+    commitData({
+      ...data,
+      tasks: data.tasks.map((t) => (t.id === updated.id ? updated : t)),
+    });
+  };
+
+  const handleToggleTask = (taskId: string) => {
+    const nextTasks = data.tasks.map((t) =>
+      t.id === taskId
+        ? {
+            ...t,
+            completed: !t.completed,
+            completedAt: !t.completed ? new Date().toISOString() : undefined,
+          }
+        : t
+    );
+    commitData({ ...data, tasks: nextTasks });
+    if (activeToast?.taskId === taskId) {
+      setActiveToast(null);
+    }
+  };
+
+  const handleDeleteTask = (taskId: string) => {
+    commitData({
+      ...data,
+      tasks: data.tasks.filter((t) => t.id !== taskId),
+    });
+  };
+
+  const handleSnoozeTask = (taskId: string, minutes: number) => {
+    const target = new Date(Date.now() + minutes * 60 * 1000);
+    const dueDate = target.toISOString().split('T')[0];
+    const hh = String(target.getHours()).padStart(2, '0');
+    const mm = String(target.getMinutes()).padStart(2, '0');
+    const nextTasks = data.tasks.map((t) =>
+      t.id === taskId
+        ? {
+            ...t,
+            dueDate,
+            dueTime: `${hh}:${mm}`,
+            reminderEnabled: true,
+            reminderStages: {},
+          }
+        : t
+    );
+    commitData({ ...data, tasks: nextTasks });
+    setActiveToast(null);
+  };
+
+  const handleUpdateSettings = (partial: Partial<AppSettings>) => {
+    if (partial.alwaysOnTop !== undefined) {
+      setNativeAlwaysOnTop(partial.alwaysOnTop);
+    }
+    if (partial.startupOnBoot !== undefined) {
+      setStartupOnBoot(partial.startupOnBoot);
+    }
+    commitData({
+      ...data,
+      settings: { ...data.settings, ...partial },
+    });
+  };
+
+  const handleSwitchMode = (mode: ViewMode) => {
+    setViewMode(mode);
+    setNativeWindowMode(mode);
+  };
+
+  const handleTestReminder = () => {
+    sfx.playReminderChime();
+    sendNativeNotification('D-Deck Test Reminder', 'Automatic reminders & notification sound are working.');
+    setActiveToast({
+      id: 'test-' + Date.now(),
+      taskId: 'test',
+      title: 'D-Deck Automatic Reminder',
+      subtitle: `Notification theme active (${data.settings.notificationTheme})`,
+      stage: 'test',
+    });
+  };
+
   return (
-    <div className={`w-full ${viewMode === 'widget' ? 'h-auto items-start' : 'h-full items-center'} flex justify-center bg-transparent`}>
-      {viewMode === 'widget' ? (
+    <div className="w-full h-full bg-transparent">
+      {viewMode === 'widget' && !isAndroidDevice() ? (
         <WidgetView
-          tasks={deckData.tasks}
-          settings={deckData.settings}
-          streak={deckData.streak}
-          updateAvailable={!!updateInfo?.available}
-          onAddTask={handleAddTask}
-          onUpdateTask={handleUpdateTask}
+          data={data}
+          onAddTask={(listId, title) => handleAddTask(listId, title)}
           onToggleTask={handleToggleTask}
-          onToggleFocusTask={handleToggleFocusTask}
-          onSnoozeTask={handleSnoozeTask}
-          onSetZenMode={handleSetZenMode}
           onDeleteTask={handleDeleteTask}
-          onToggleSubtask={handleToggleSubtask}
-          onAddSubtask={handleAddSubtask}
-          onDeleteSubtask={handleDeleteSubtask}
-          onExpandToDeck={() => handleSwitchMode('deck')}
-          onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
-          onMinimize={handleMinimize}
-          onClose={handleClose}
+          onExpandToApp={() => handleSwitchMode('app')}
+          onToggleAlwaysOnTop={() =>
+            handleUpdateSettings({ alwaysOnTop: !data.settings.alwaysOnTop })
+          }
+          onToggleCollapsed={() =>
+            handleUpdateSettings({ widgetCollapsed: !data.settings.widgetCollapsed })
+          }
+          onChangeTheme={(t: ThemeKey) => handleUpdateSettings({ theme: t })}
+          onCloseToTray={closeOrHideNativeWindow}
         />
       ) : (
-        <DeckView
-          tasks={deckData.tasks}
-          settings={deckData.settings}
-          streak={deckData.streak}
+        <AppView
+          data={data}
+          onAddList={handleAddList}
+          onDeleteList={handleDeleteList}
           onAddTask={handleAddTask}
           onUpdateTask={handleUpdateTask}
           onToggleTask={handleToggleTask}
-          onToggleFocusTask={handleToggleFocusTask}
-          onSnoozeTask={handleSnoozeTask}
-          onSetZenMode={handleSetZenMode}
           onDeleteTask={handleDeleteTask}
-          onToggleSubtask={handleToggleSubtask}
-          onAddSubtask={handleAddSubtask}
-          onDeleteSubtask={handleDeleteSubtask}
           onUpdateSettings={handleUpdateSettings}
           onSwitchToWidget={() => handleSwitchMode('widget')}
-          onMinimize={handleMinimize}
-          onClose={handleClose}
+          onMinimize={minimizeNativeWindow}
+          onCloseToTray={closeOrHideNativeWindow}
+          onTestReminder={handleTestReminder}
         />
       )}
 
-      {/* In-App Release Patch Notice Modal - strictly only displayed in Deck Mode */}
-      {viewMode === 'deck' && (
-        <PatchNoticeModal
-          isOpen={isPatchNoticeOpen}
-          updateInfo={updateInfo}
-          onClose={() => {
-            setIsPatchNoticeOpen(false);
-            if (updateInfo) {
-              dismissUpdate(updateInfo.latestVersion);
-            }
-          }}
-        />
-      )}
+      <NotificationToast
+        toast={activeToast}
+        notificationTheme={data.settings.notificationTheme}
+        activeTheme={activeTheme}
+        onComplete={handleToggleTask}
+        onSnooze={handleSnoozeTask}
+        onDismiss={() => setActiveToast(null)}
+      />
     </div>
   );
 };
