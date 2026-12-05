@@ -79,7 +79,9 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Install Android NDK & Build Tools
-        run: sdkmanager --install "ndk;27.1.12297006" "build-tools;35.0.1" "platforms;android-35"
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager --install "ndk;27.1.12297006" "build-tools;35.0.1" "platforms;android-35" "platforms;android-36"
 
       - name: Setup Rust & Android Target
         uses: dtolnay/rust-toolchain@stable
@@ -89,16 +91,20 @@ jobs:
       - name: Install Dependencies
         run: npm install
 
-      - name: Build Android APK
+      - name: Build & Sign Android APK
         env:
           NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.1.12297006
+          _JAVA_OPTIONS: -Xmx2048m -XX:MaxMetaspaceSize=512m
         run: |
           npx tauri android build --apk --target aarch64
           mkdir -p release/android
           TAG="${{ github.ref_name || inputs.release_version }}"
           VER="${TAG#v}"
           APK_PATH=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
-          cp "$APK_PATH" "release/android/D-Deck-Android-${VER}.apk"
+          KEYSTORE="/tmp/ddeck-ci.jks"
+          keytool -genkeypair -v -keystore "$KEYSTORE" -alias ddeck -keyalg RSA -keysize 2048 -validity 10000 -storepass ddeckstudio -keypass ddeckstudio -dname "CN=D-Deck, OU=Code and Chaos, O=Code and Chaos, L=Studio, ST=IN, C=IN"
+          "${ANDROID_SDK_ROOT}/build-tools/35.0.1/zipalign" -f -p 4 "$APK_PATH" /tmp/ddeck-aligned.apk
+          "${ANDROID_SDK_ROOT}/build-tools/35.0.1/apksigner" sign --ks "$KEYSTORE" --ks-key-alias ddeck --ks-pass pass:ddeckstudio --key-pass pass:ddeckstudio --out "release/android/D-Deck-Android-${VER}.apk" /tmp/ddeck-aligned.apk
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
