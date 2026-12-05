@@ -1,22 +1,24 @@
-# 🚀 D-Deck Release v3.0.0
-> **Futuristic Desktop HUD Widget & Personal Command Center**
-> Built by **Code & Chaos** — *We Built Stuff*
-> Official Studio: [codeandchaos.dpdns.org](https://codeandchaos.dpdns.org/)
+# D-Deck v3.0.0
+> Clean, simple tasks and lists for your computer and phone — 100% offline and private.
+> Made by **Code & Chaos** • [codeandchaos.dpdns.org](https://codeandchaos.dpdns.org/)
 
 ---
 
-### ✨ Key Highlights & New Features in this Build
-- **New**: Add custom translucent Code & Chaos installer/uninstaller and cross-platform startup auto-updater
-- **New**: Rebuild D-Deck with Rust, Tauri v2, Three.js, 12 themes, compact desktop widget, and Android app with home/lock screen widget
+### ✨ What's New in This Version
+- Brand new, clean look for both Windows and Android, with 12 themes you can switch anytime.
+- Smaller, cleaner Desktop Widget that takes very little space on your screen.
+- Now available on Android phones with pop-up reminders and a widget for your Home & Lock screen.
+- New clean Windows Installer & Uninstaller, plus automatic updates right inside the app.
+- General fixes and speed improvements for smoother everyday use.
 
 ---
 
-### 📦 Downloads & Binaries
-| Platform | File | Description |
+### 📥 Downloads
+| Device | File | What to Pick |
 | :--- | :--- | :--- |
-| **Windows Installer** | `D-Deck-Setup-3.0.0.exe` | Recommended Windows installer with desktop shortcut & auto-start |
-| **Windows Portable** | `D-Deck-Portable-3.0.0.exe` | Single standalone executable, runs immediately from any folder |
-| **Android APK** | `D-Deck-Android-3.0.0.apk` | Native Android mobile app with Home/Lock screen widget & reminders |
+| **Windows (Installer)** | `D-Deck-Setup-3.0.0.exe` | Best for most Windows computers — installs the app and adds a desktop shortcut |
+| **Windows (Portable)** | `D-Deck-Portable-3.0.0.exe` | Opens right away without installing |
+| **Android Phone** | `D-Deck-Android-3.0.0.apk` | Install on Android phones (includes Home & Lock screen widget + reminders) |
 
 ---
-*Open Source • MIT License • Crafted by [Code & Chaos](https://codeandchaos.dpdns.org/)*
+*Free & Open Source (MIT License) • Built by [Code & Chaos](https://codeandchaos.dpdns.org/)*
