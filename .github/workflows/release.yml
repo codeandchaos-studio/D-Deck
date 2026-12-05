@@ -75,13 +75,23 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK & Build Tools
+      - name: Setup Android SDK, NDK & Build Tools
+        shell: bash
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager --install "ndk;27.1.12297006" "build-tools;35.0.1" "platforms;android-35" "platforms;android-36"
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$SDK_DIR/ndk/27.1.12297006" >> "$GITHUB_ENV"
+          SDKMANAGER=$(find "$SDK_DIR/cmdline-tools" -name "sdkmanager" -type f 2>/dev/null | head -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            mkdir -p "$SDK_DIR/cmdline-tools"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline.zip
+            unzip -q /tmp/cmdline.zip -d "$SDK_DIR/cmdline-tools"
+            mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" --install "ndk;27.1.12297006" "build-tools;35.0.1" "platforms;android-35" "platforms;android-36"
 
       - name: Setup Rust & Android Target
         uses: dtolnay/rust-toolchain@stable
@@ -93,7 +103,6 @@ jobs:
 
       - name: Build & Sign Android APK
         env:
-          NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.1.12297006
           _JAVA_OPTIONS: -Xmx2048m -XX:MaxMetaspaceSize=512m
         run: |
           npx tauri android build --apk --target aarch64
@@ -103,8 +112,8 @@ jobs:
           APK_PATH=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
           KEYSTORE="/tmp/ddeck-ci.jks"
           keytool -genkeypair -v -keystore "$KEYSTORE" -alias ddeck -keyalg RSA -keysize 2048 -validity 10000 -storepass ddeckstudio -keypass ddeckstudio -dname "CN=D-Deck, OU=Code and Chaos, O=Code and Chaos, L=Studio, ST=IN, C=IN"
-          "${ANDROID_SDK_ROOT}/build-tools/35.0.1/zipalign" -f -p 4 "$APK_PATH" /tmp/ddeck-aligned.apk
-          "${ANDROID_SDK_ROOT}/build-tools/35.0.1/apksigner" sign --ks "$KEYSTORE" --ks-key-alias ddeck --ks-pass pass:ddeckstudio --key-pass pass:ddeckstudio --out "release/android/D-Deck-Android-${VER}.apk" /tmp/ddeck-aligned.apk
+          "${ANDROID_HOME}/build-tools/35.0.1/zipalign" -f -p 4 "$APK_PATH" /tmp/ddeck-aligned.apk
+          "${ANDROID_HOME}/build-tools/35.0.1/apksigner" sign --ks "$KEYSTORE" --ks-key-alias ddeck --ks-pass pass:ddeckstudio --key-pass pass:ddeckstudio --out "release/android/D-Deck-Android-${VER}.apk" /tmp/ddeck-aligned.apk
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
