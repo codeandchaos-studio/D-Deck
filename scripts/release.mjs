@@ -9,7 +9,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
-// Helper to run shell commands synchronously with inherited stdio
 function run(command, options = {}) {
   try {
     return execSync(command, { cwd: rootDir, stdio: 'pipe', encoding: 'utf8', ...options }).trim();
@@ -22,21 +21,13 @@ function run(command, options = {}) {
   }
 }
 
-// Ensure clean working directory
-function checkGitStatus() {
-  const status = run('git status --porcelain');
-  return status;
-}
-
-// Calculate bumped semantic version
 function bumpVersion(currentVersion, bumpType) {
   const parts = currentVersion.split('.').map(n => parseInt(n, 10));
   if (parts.length !== 3 || parts.some(isNaN)) {
-    throw new Error(`Invalid semantic version in package.json: ${currentVersion}`);
+    throw new Error(`Invalid version in package.json: ${currentVersion}`);
   }
 
   let [major, minor, patch] = parts;
-
   if (bumpType === 'major') {
     major += 1;
     minor = 0;
@@ -45,14 +36,11 @@ function bumpVersion(currentVersion, bumpType) {
     minor += 1;
     patch = 0;
   } else {
-    // Default: patch
     patch += 1;
   }
-
   return `${major}.${minor}.${patch}`;
 }
 
-// Automatically archive previous version binaries from release/ into old_versions/
 function archivePreviousReleases() {
   const dirs = [
     path.join(rootDir, 'release'),
@@ -73,102 +61,122 @@ function archivePreviousReleases() {
         try {
           fs.renameSync(src, dst);
           count++;
-        } catch (err) {
-          // file might be locked or already moved
-        }
+        } catch {}
       }
     }
   }
   if (count > 0) {
-    console.log(`📦 Archived ${count} previous release binary file(s) into old_versions/`);
+    console.log(`📦 Moved ${count} older file(s) into old_versions/`);
   }
 }
 
-// Generate dynamic release notes based on git history and custom notes
+// Convert technical git commit history into clear, everyday language anyone can understand
+function buildPlainLanguageHighlights(commits, customNotes) {
+  const lines = new Set();
+
+  if (customNotes) {
+    const customParts = customNotes
+      .split(/[;|]+/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    for (const part of customParts) {
+      const clean = part.charAt(0).toUpperCase() + part.slice(1);
+      lines.add(clean.endsWith('.') ? clean : `${clean}.`);
+    }
+  }
+
+  const joined = commits.join(' ').toLowerCase();
+
+  if (/\b(rebuild|ui|theme|themes|design)\b/.test(joined)) {
+    lines.add('Brand new, clean look for both Windows and Android, with 12 themes you can switch anytime.');
+  }
+  if (/\b(list|lists|movie|movies|task|simple)\b/.test(joined)) {
+    lines.add('Easy lists for Movies, Books, Shopping, or daily tasks — just type an item and tick it off. No need to add a date or timer unless you want a reminder.');
+  }
+  if (/\b(widget|compact)\b/.test(joined)) {
+    lines.add('Smaller, cleaner Desktop Widget that takes very little space on your screen.');
+  }
+  if (/\b(android|mobile|apk|phone)\b/.test(joined)) {
+    lines.add('Now available on Android phones with pop-up reminders and a widget for your Home & Lock screen.');
+  }
+  if (/\b(installer|uninstaller|setup|updater|auto-updater|update)\b/.test(joined)) {
+    lines.add('New clean Windows Installer & Uninstaller, plus automatic updates right inside the app.');
+  }
+  if (/\b(reminder|notification|alarm|alert|sound)\b/.test(joined)) {
+    lines.add('Automatic reminders on time with custom alert sounds and notification styles.');
+  }
+  if (/\b(icon|logo|tray)\b/.test(joined)) {
+    lines.add('Fixed app icon and taskbar tray icon so nothing looks cut off.');
+  }
+  if (/\b(fix|fixes|bug|clean|speed|fast)\b/.test(joined)) {
+    lines.add('General fixes and speed improvements for smoother everyday use.');
+  }
+
+  // Include any already-plain human commits if no topic rules matched
+  if (lines.size === 0 && commits.length > 0) {
+    const techWords = /\b(tauri|rust|cargo|gradle|vite|npm|ci|workflow|script|props|refactor|toml|json|apktool|ndk|sdk)\b/i;
+    for (const raw of commits) {
+      const cleaned = raw.replace(/^(feat|fix|perf|refactor|style|chore|docs)(\([^)]*\))?:\s*/i, '').trim();
+      if (cleaned && !techWords.test(cleaned)) {
+        const sentence = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+        lines.add(sentence.endsWith('.') ? sentence : `${sentence}.`);
+      }
+      if (lines.size >= 5) break;
+    }
+  }
+
+  if (lines.size === 0) {
+    lines.add('App improvements, cleaner layout, and bug fixes for daily use.');
+  }
+
+  return Array.from(lines);
+}
+
 function generateReleaseNotes(targetVersion, customNotes = '') {
   const lastTag = run('git describe --tags --abbrev=0', { ignoreError: true });
-  const range = lastTag ? `${lastTag}..HEAD` : '-n 20';
+  const range = lastTag ? `${lastTag}..HEAD` : '-n 25';
   const rawCommits = run(`git log ${range} --pretty=format:"%s" --no-merges`, { ignoreError: true }) || '';
 
   const commits = rawCommits
     .split('\n')
     .map(c => c.trim())
-    .filter(c => c && !c.startsWith('chore(release):') && !c.startsWith('chore(deps)'));
+    .filter(c => c && !c.startsWith('chore(release):') && !c.startsWith('chore(deps)') && !c.startsWith('Merge '));
 
-  const features = [];
-  const fixes = [];
-  const others = [];
+  const highlights = buildPlainLanguageHighlights(commits, customNotes);
 
-  for (const c of commits) {
-    if (/^feat(\(.*\))?:/i.test(c)) {
-      features.push(c.replace(/^feat(\(.*\))?:\s*/i, ''));
-    } else if (/^fix(\(.*\))?:/i.test(c)) {
-      fixes.push(c.replace(/^fix(\(.*\))?:\s*/i, ''));
-    } else if (/^(perf|refactor|style)(\(.*\))?:/i.test(c)) {
-      fixes.push(c.replace(/^(perf|refactor|style)(\(.*\))?:\s*/i, ''));
-    } else {
-      others.push(c);
-    }
-  }
-
-  let notes = `# 🚀 D-Deck Release v${targetVersion}\n`;
-  notes += `> **Futuristic Desktop HUD Widget & Personal Command Center**\n`;
-  notes += `> Built by **Code & Chaos** — *We Built Stuff*\n`;
-  notes += `> Official Studio: [codeandchaos.dpdns.org](https://codeandchaos.dpdns.org/)\n\n`;
+  let notes = `# D-Deck v${targetVersion}\n`;
+  notes += `> Clean, simple tasks and lists for your computer and phone — 100% offline and private.\n`;
+  notes += `> Made by **Code & Chaos** • [codeandchaos.dpdns.org](https://codeandchaos.dpdns.org/)\n\n`;
   notes += `---\n\n`;
 
-  notes += `### ✨ Key Highlights & New Features in this Build\n`;
-  if (customNotes) {
-    notes += `- **${customNotes}**\n`;
-  }
-  if (features.length > 0) {
-    for (const f of features) {
-      const formatted = f.charAt(0).toUpperCase() + f.slice(1);
-      notes += `- **New**: ${formatted}\n`;
-    }
-  }
-  if (fixes.length > 0) {
-    for (const fx of fixes) {
-      const formatted = fx.charAt(0).toUpperCase() + fx.slice(1);
-      notes += `- **Fix**: ${formatted}\n`;
-    }
-  }
-  if (!customNotes && features.length === 0 && fixes.length === 0) {
-    if (others.length > 0) {
-      for (const o of others.slice(0, 5)) {
-        const formatted = o.charAt(0).toUpperCase() + o.slice(1);
-        notes += `- ${formatted}\n`;
-      }
-    } else {
-      notes += `- Performance optimizations, stability enhancements, and UI refinements.\n`;
-    }
+  notes += `### ✨ What's New in This Version\n`;
+  for (const item of highlights) {
+    notes += `- ${item}\n`;
   }
 
   notes += `\n---\n\n`;
-  notes += `### 📦 Downloads & Binaries\n`;
-  notes += `| Platform | File | Description |\n`;
+  notes += `### 📥 Downloads\n`;
+  notes += `| Device | File | What to Pick |\n`;
   notes += `| :--- | :--- | :--- |\n`;
-  notes += `| **Windows Installer** | \`D-Deck-Setup-${targetVersion}.exe\` | Recommended Windows installer with desktop shortcut & auto-start |\n`;
-  notes += `| **Windows Portable** | \`D-Deck-Portable-${targetVersion}.exe\` | Single standalone executable, runs immediately from any folder |\n`;
-  notes += `| **Android APK** | \`D-Deck-Android-${targetVersion}.apk\` | Native Android mobile app with Home/Lock screen widget & reminders |\n\n`;
+  notes += `| **Windows (Installer)** | \`D-Deck-Setup-${targetVersion}.exe\` | Best for most Windows computers — installs the app and adds a desktop shortcut |\n`;
+  notes += `| **Windows (Portable)** | \`D-Deck-Portable-${targetVersion}.exe\` | Opens right away without installing |\n`;
+  notes += `| **Android Phone** | \`D-Deck-Android-${targetVersion}.apk\` | Install on Android phones (includes Home & Lock screen widget + reminders) |\n\n`;
   notes += `---\n`;
-  notes += `*Open Source • MIT License • Crafted by [Code & Chaos](https://codeandchaos.dpdns.org/)*\n`;
+  notes += `*Free & Open Source (MIT License) • Built by [Code & Chaos](https://codeandchaos.dpdns.org/)*\n`;
 
   return notes;
 }
 
 async function main() {
   console.log('\n========================================');
-  console.log('   🚀 D-Deck Automated Release Engine   ');
-  console.log('      Crafted by Code & Chaos           ');
+  console.log('   D-Deck Automated Release Builder     ');
+  console.log('   Code & Chaos                         ');
   console.log('========================================\n');
 
-  // 1. Read package.json
   const pkgPath = path.join(rootDir, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
   const currentVersion = pkg.version;
 
-  // 2. Parse arguments
   const isDryRun = process.argv.includes('--dry-run');
   const nonFlagArgs = process.argv.slice(2).filter(a => !a.startsWith('--'));
   const firstArg = nonFlagArgs[0] || 'patch';
@@ -179,15 +187,12 @@ async function main() {
     targetVersion = bumpVersion(currentVersion, firstArg.toLowerCase());
     customNotes = nonFlagArgs.slice(1).join(' ').trim();
   } else if (/^v?\d+\.\d+$/.test(firstArg)) {
-    // Allow shorthand versions like "3.0" -> "3.0.0"
     targetVersion = `${firstArg.replace(/^v/, '')}.0`;
     customNotes = nonFlagArgs.slice(1).join(' ').trim();
   } else if (/^v?\d+\.\d+\.\d+(-[\w.]+)?$/.test(firstArg)) {
     targetVersion = firstArg.replace(/^v/, '');
     customNotes = nonFlagArgs.slice(1).join(' ').trim();
   } else if (nonFlagArgs.length > 0) {
-    // User provided a release note message directly without specifying bump type!
-    // Default to patch bump
     targetVersion = bumpVersion(currentVersion, 'patch');
     customNotes = nonFlagArgs.join(' ').trim();
   } else {
@@ -195,29 +200,27 @@ async function main() {
   }
 
   const tagName = `v${targetVersion}`;
+  console.log(`Current Version : v${currentVersion}`);
+  console.log(`New Release     : ${tagName}`);
 
-  console.log(`📌 Current Version : v${currentVersion}`);
-  console.log(`🎯 Target Release  : ${tagName}`);
-  if (isDryRun) {
-    console.log(`🧪 [DRY RUN MODE ENABLED - No changes will be committed or pushed]`);
-  }
-
-  // 3. Check if tag already exists locally or remotely
   const existingLocalTag = run(`git tag -l ${tagName}`, { ignoreError: true });
   if (existingLocalTag) {
-    console.error(`\n❌ Error: Tag ${tagName} already exists locally. Please choose a higher version.`);
+    console.error(`\n❌ Error: Tag ${tagName} already exists locally. Delete the old tag or choose a higher version.`);
     process.exit(1);
   }
 
+  const previewNotes = generateReleaseNotes(targetVersion, customNotes);
+
   if (isDryRun) {
-    console.log(`\n✅ Dry run completed successfully. Version ${targetVersion} is ready for release.`);
+    console.log('\n--- Release Notes Preview ---\n');
+    console.log(previewNotes);
+    console.log('--- End Preview ---\n');
+    console.log(`✅ Dry run passed. ${tagName} is ready.`);
     process.exit(0);
   }
 
-  // Archive any older binaries left in release/ to old_versions/
   archivePreviousReleases();
 
-  // 4. Update package.json, tauri.conf.json, and Cargo.toml
   pkg.version = targetVersion;
   fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
 
@@ -241,43 +244,27 @@ async function main() {
     const propsContent = `// THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.\ntauri.android.versionName=${targetVersion}\ntauri.android.versionCode=${versionCode}\n`;
     fs.writeFileSync(androidPropsPath, propsContent, 'utf8');
   }
-  console.log(`\n✅ Updated Windows & Android versions to ${targetVersion}`);
 
-  // 5. Generate dynamic Release Notes for this specific build
-  console.log(`📄 Generating dynamic RELEASE_NOTES.md for ${tagName}...`);
-  const releaseNotesContent = generateReleaseNotes(targetVersion, customNotes);
-  const notesPath = path.join(rootDir, 'RELEASE_NOTES.md');
-  fs.writeFileSync(notesPath, releaseNotesContent, 'utf8');
+  fs.writeFileSync(path.join(rootDir, 'RELEASE_NOTES.md'), previewNotes, 'utf8');
 
-  // 6. Stage changes & commit
-  console.log(`📝 Creating release commit...`);
   run('git add -A');
   run(`git commit -m "chore(release): ${tagName}"`);
-
-  // 6. Create Git Tag
-  console.log(`🏷️ Creating Git tag ${tagName}...`);
   run(`git tag -a ${tagName} -m "Release ${tagName}"`);
-
-  // 7. Push to GitHub
-  console.log(`📤 Pushing release to GitHub origin main & ${tagName}...`);
   run('git push origin main');
   run(`git push origin ${tagName}`);
 
   console.log('\n======================================================');
-  console.log(`🎉 SUCCESS: Release ${tagName} triggered automatically!`);
+  console.log(`🎉 Release ${tagName} started on GitHub!`);
   console.log('======================================================');
-  console.log(`\n📦 GitHub Actions is now compiling Windows & Android release binaries:`);
-  console.log(`   1. D-Deck-Setup-${targetVersion}.exe (Windows Translucent Installer)`);
-  console.log(`   2. D-Deck-Portable-${targetVersion}.exe (Windows Portable Executable)`);
-  console.log(`   3. D-Deck-Android-${targetVersion}.apk (Android Mobile App + Widget)`);
-  console.log(`\n🔗 Track build status in real time:`);
-  console.log(`   https://github.com/codeandchaos-studio/D-Deck/actions`);
-  console.log(`\n🔗 View published release once build completes (~2 min):`);
-  console.log(`   https://github.com/codeandchaos-studio/D-Deck/releases/tag/${tagName}`);
-  console.log('\n⚡ Lifetime Standard: Built & Published by Code & Chaos • We Built Stuff\n');
+  console.log('\nFiles being built automatically for Windows & Android:');
+  console.log(`  1. D-Deck-Setup-${targetVersion}.exe`);
+  console.log(`  2. D-Deck-Portable-${targetVersion}.exe`);
+  console.log(`  3. D-Deck-Android-${targetVersion}.apk`);
+  console.log('\nTrack progress: https://github.com/codeandchaos-studio/D-Deck/actions');
+  console.log(`Release page  : https://github.com/codeandchaos-studio/D-Deck/releases/tag/${tagName}\n`);
 }
 
 main().catch(err => {
-  console.error('Fatal release error:', err);
+  console.error('Release error:', err);
   process.exit(1);
 });

@@ -132,7 +132,7 @@ jobs:
             artifacts/d-deck-windows/*.exe
             artifacts/d-deck-android/*.apk
           body_path: RELEASE_NOTES.md
-          generate_release_notes: true
+          generate_release_notes: false
           draft: false
           prerelease: false
           name: D-Deck ${{ github.ref_name || inputs.release_version }}
