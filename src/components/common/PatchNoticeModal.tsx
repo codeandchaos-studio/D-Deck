@@ -1,8 +1,17 @@
-import React from 'react';
-import { Download, ExternalLink, Sparkles, X } from 'lucide-react';
-import type { UpdateInfo } from '../../types';
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, Download, RefreshCw, RotateCcw, Sparkles, X } from 'lucide-react';
+import type { UpdateInfo, UpdateProgress } from '../../types';
 import type { ThemeSpec } from '../../themes';
-import { openExternalUrl } from '../../services/platform';
+import {
+  applyUpdateAndRestart,
+  isAndroidDevice,
+  listenUpdateComplete,
+  listenUpdateError,
+  listenUpdateProgress,
+  startInAppUpdate,
+} from '../../services/platform';
+import { ThreeAmbientCanvas } from '../ThreeAmbientCanvas';
+import { DDeckLogo } from './DDeckLogo';
 import { sfx } from '../../services/audio';
 
 interface PatchNoticeModalProps {
@@ -18,92 +27,229 @@ export const PatchNoticeModal: React.FC<PatchNoticeModalProps> = ({
   theme,
   onClose,
 }) => {
+  const [stage, setStage] = useState<'prompt' | 'downloading' | 'ready' | 'error'>('prompt');
+  const [progress, setProgress] = useState<UpdateProgress>({
+    percent: 0,
+    downloadedMb: '0.0',
+    totalMb: '6.0',
+  });
+  const [errMsg, setErrMsg] = useState('');
+
+  useEffect(() => {
+    let unsubP: (() => void) | undefined;
+    let unsubC: (() => void) | undefined;
+    let unsubE: (() => void) | undefined;
+
+    listenUpdateProgress((p) => {
+      setStage('downloading');
+      setProgress(p);
+    }).then((fn) => {
+      unsubP = fn;
+    });
+
+    listenUpdateComplete(() => {
+      setStage('ready');
+      sfx.playComplete();
+    }).then((fn) => {
+      unsubC = fn;
+    });
+
+    listenUpdateError((msg) => {
+      setStage('error');
+      setErrMsg(msg || 'Download failed');
+    }).then((fn) => {
+      unsubE = fn;
+    });
+
+    return () => {
+      if (unsubP) unsubP();
+      if (unsubC) unsubC();
+      if (unsubE) unsubE();
+    };
+  }, []);
+
   if (!isOpen || !updateInfo) return null;
+
+  const isMobile = isAndroidDevice();
+
+  const handleDownloadAndInstall = async () => {
+    sfx.playClick();
+    setStage('downloading');
+    setErrMsg('');
+    const winUrl = updateInfo.portableUrl || updateInfo.installerUrl || updateInfo.downloadUrl;
+    const andUrl = updateInfo.androidApkUrl || updateInfo.downloadUrl;
+    await startInAppUpdate(winUrl, andUrl);
+    if (isMobile) {
+      setStage('ready');
+    }
+  };
+
+  const handleRestartApply = async () => {
+    sfx.playClick();
+    await applyUpdateAndRestart();
+  };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
-      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md"
+      onClick={stage !== 'downloading' ? onClose : undefined}
     >
       <div
-        className="w-full max-w-md rounded-2xl p-5 shadow-2xl space-y-4"
+        className="relative w-full max-w-md rounded-2xl overflow-hidden p-5 shadow-2xl space-y-4"
         style={{
           background: theme.surfaceBg,
           color: theme.text,
           border: `1px solid ${theme.border}`,
-          backdropFilter: `blur(${theme.blurPx}px)`,
+          backdropFilter: `blur(${theme.blurPx}px) saturate(150%)`,
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 pb-3 border-b" style={{ borderColor: theme.border }}>
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg" style={{ background: theme.cardBg, border: `1px solid ${theme.border}` }}>
-              <Sparkles className="w-4 h-4" style={{ color: theme.accent }} />
-            </div>
+        <ThreeAmbientCanvas
+          colorA={theme.threeColorA}
+          colorB={theme.threeColorB}
+          opacity={0.18}
+        />
+
+        {/* Header matching Company Translucent Installer Design */}
+        <div
+          className="relative z-10 flex items-start justify-between gap-3 pb-3 border-b"
+          style={{ borderColor: theme.border }}
+        >
+          <div className="flex items-center gap-3">
+            <DDeckLogo size="md" showText={false} />
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-semibold">D-Deck v{updateInfo.latestVersion}</h3>
+                <h3 className="text-sm font-semibold">
+                  D-Deck Update v{updateInfo.latestVersion}
+                </h3>
                 <span
-                  className="px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                  className="px-2 py-0.5 rounded-md text-[10px] font-semibold"
                   style={{ background: theme.accent, color: theme.accentText }}
                 >
-                  New Release
+                  Available
                 </span>
               </div>
               <p className="text-[11px]" style={{ color: theme.mutedText }}>
-                Current: v{updateInfo.currentVersion}
+                Code &amp; Chaos • Current: v{updateInfo.currentVersion}
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg opacity-65 hover:opacity-100">
-            <X className="w-4 h-4" />
-          </button>
+          {stage !== 'downloading' && (
+            <button onClick={onClose} className="p-1 rounded-lg opacity-65 hover:opacity-100">
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
+        {/* Release Notes */}
         <div
-          className="p-3 rounded-xl text-xs whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed"
+          className="relative z-10 p-3 rounded-xl text-xs whitespace-pre-wrap max-h-40 overflow-y-auto leading-relaxed"
           style={{ background: theme.cardBg, border: `1px solid ${theme.border}` }}
         >
-          {updateInfo.releaseNotes || 'Improvements and new features ready for download.'}
+          {updateInfo.releaseNotes || 'New features, performance improvements, and fixes.'}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-          <button
-            onClick={() => {
-              sfx.playClick();
-              onClose();
-            }}
-            className="px-3.5 py-2 rounded-lg text-xs font-medium border"
-            style={{ borderColor: theme.border, color: theme.mutedText }}
+        {/* Live In-App Download Progress */}
+        {stage === 'downloading' && (
+          <div
+            className="relative z-10 p-3 rounded-xl space-y-2"
+            style={{ background: theme.cardBg, border: `1px solid ${theme.accent}` }}
           >
-            Later
-          </button>
+            <div className="flex items-center justify-between text-xs font-medium">
+              <span className="flex items-center gap-1.5">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" style={{ color: theme.accent }} />
+                <span>Installing inside D-Deck...</span>
+              </span>
+              <span className="font-semibold tabular-nums" style={{ color: theme.accent }}>
+                {progress.percent}%
+              </span>
+            </div>
+            <div className="w-full h-2 rounded-full bg-black/30 overflow-hidden">
+              <div
+                className="h-full transition-all duration-200 rounded-full"
+                style={{ width: `${progress.percent}%`, background: theme.accent }}
+              />
+            </div>
+            <div className="flex justify-between text-[10px]" style={{ color: theme.mutedText }}>
+              <span>{progress.downloadedMb} MB / {progress.totalMb} MB</span>
+              <span>No external popup</span>
+            </div>
+          </div>
+        )}
 
-          {updateInfo.androidApkUrl && (
+        {/* Ready State */}
+        {stage === 'ready' && (
+          <div
+            className="relative z-10 p-3.5 rounded-xl space-y-1"
+            style={{
+              background: 'rgba(16, 185, 129, 0.14)',
+              border: '1px solid rgba(52, 211, 153, 0.45)',
+            }}
+          >
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              <span>
+                {isMobile
+                  ? 'Update package ready — confirm install on Android!'
+                  : `D-Deck v${updateInfo.latestVersion} downloaded & ready!`}
+              </span>
+            </div>
+            <p className="text-[11px] opacity-80 pl-6">
+              {isMobile
+                ? 'Tap Install when Android prompts to complete the update.'
+                : 'Click below to apply the update silently and launch the new version.'}
+            </p>
+          </div>
+        )}
+
+        {stage === 'error' && (
+          <div className="relative z-10 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-200">
+            {errMsg || 'Unable to download update. Please check your connection and try again.'}
+          </div>
+        )}
+
+        {/* Action Buttons */}
+        <div
+          className="relative z-10 pt-3 border-t flex items-center justify-end gap-2"
+          style={{ borderColor: theme.border }}
+        >
+          {stage !== 'downloading' && (
             <button
-              onClick={() => {
-                sfx.playClick();
-                openExternalUrl(updateInfo.androidApkUrl!);
-              }}
-              className="px-3.5 py-2 rounded-lg text-xs font-medium border flex items-center gap-1.5"
-              style={{ borderColor: theme.border, background: theme.cardBg }}
+              onClick={onClose}
+              className="px-3.5 py-2 rounded-lg text-xs font-medium border"
+              style={{ borderColor: theme.border, color: theme.mutedText }}
             >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Android APK</span>
+              Later
             </button>
           )}
 
-          <button
-            onClick={() => {
-              sfx.playClick();
-              openExternalUrl(updateInfo.installerUrl || updateInfo.downloadUrl);
-            }}
-            className="px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5"
-            style={{ background: theme.accent, color: theme.accentText }}
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download Update</span>
-          </button>
+          {stage === 'ready' && !isMobile ? (
+            <button
+              onClick={handleRestartApply}
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-400 hover:bg-emerald-300 text-zinc-950 flex items-center gap-1.5 shadow-lg"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Finish Update &amp; Relaunch</span>
+            </button>
+          ) : stage === 'downloading' ? (
+            <button
+              disabled
+              className="px-4 py-2 rounded-lg text-xs font-semibold opacity-75 cursor-not-allowed flex items-center gap-1.5"
+              style={{ background: theme.accent, color: theme.accentText }}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Downloading ({progress.percent}%)</span>
+            </button>
+          ) : (
+            <button
+              onClick={handleDownloadAndInstall}
+              className="px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-md"
+              style={{ background: theme.accent, color: theme.accentText }}
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Download Now</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

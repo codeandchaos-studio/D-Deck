@@ -175,6 +175,10 @@ async function main() {
   if (['patch', 'minor', 'major'].includes(firstArg.toLowerCase())) {
     targetVersion = bumpVersion(currentVersion, firstArg.toLowerCase());
     customNotes = nonFlagArgs.slice(1).join(' ').trim();
+  } else if (/^v?\d+\.\d+$/.test(firstArg)) {
+    // Allow shorthand versions like "3.0" -> "3.0.0"
+    targetVersion = `${firstArg.replace(/^v/, '')}.0`;
+    customNotes = nonFlagArgs.slice(1).join(' ').trim();
   } else if (/^v?\d+\.\d+\.\d+(-[\w.]+)?$/.test(firstArg)) {
     targetVersion = firstArg.replace(/^v/, '');
     customNotes = nonFlagArgs.slice(1).join(' ').trim();

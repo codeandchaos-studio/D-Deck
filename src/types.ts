@@ -18,6 +18,14 @@ export type ReminderSoundPreset = 'fluent' | 'crystal' | 'pulse' | 'custom';
 
 export type ViewMode = 'widget' | 'app';
 
+export type LaunchMode = 'app' | 'install' | 'uninstall' | 'updated';
+
+export interface UpdateProgress {
+  percent: number;
+  downloadedMb: string;
+  totalMb: string;
+}
+
 export interface TaskList {
   id: string;
   name: string;

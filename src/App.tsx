@@ -1,9 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import type { ActiveToastReminder, AppSettings, DeckData, TaskItem, ThemeKey, ViewMode } from './types';
+import type {
+  ActiveToastReminder,
+  AppSettings,
+  DeckData,
+  LaunchMode,
+  TaskItem,
+  ThemeKey,
+  UpdateInfo,
+  ViewMode,
+} from './types';
 import { THEMES } from './themes';
 import { loadDeckData, saveDeckData } from './services/storage';
 import {
   closeOrHideNativeWindow,
+  getLaunchMode,
   isAndroidDevice,
   listenNativeModeSwitch,
   minimizeNativeWindow,
@@ -12,38 +22,75 @@ import {
   setNativeWindowMode,
   setStartupOnBoot,
 } from './services/platform';
+import { APP_VERSION, checkUpdates } from './services/updater';
 import { sfx } from './services/audio';
 import { WidgetView } from './components/WidgetView';
 import { AppView } from './components/AppView';
+import { InstallerView } from './components/InstallerView';
 import { NotificationToast } from './components/common/NotificationToast';
+import { PatchNoticeModal } from './components/common/PatchNoticeModal';
+import { CheckCircle2 } from 'lucide-react';
 
 export const App: React.FC = () => {
+  const [launchMode, setLaunchMode] = useState<LaunchMode>('app');
+  const [launchChecked, setLaunchChecked] = useState(false);
   const [data, setData] = useState<DeckData | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>(isAndroidDevice() ? 'app' : 'app');
+  const [viewMode, setViewMode] = useState<ViewMode>('app');
   const [activeToast, setActiveToast] = useState<ActiveToastReminder | null>(null);
+  const [autoUpdateInfo, setAutoUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [isAutoUpdateOpen, setIsAutoUpdateOpen] = useState(false);
+  const [showThankYouBanner, setShowThankYouBanner] = useState(false);
 
   useEffect(() => {
     let unsub: (() => void) | undefined;
+    let updateTimer: ReturnType<typeof setTimeout> | undefined;
 
     async function init() {
+      const mode = await getLaunchMode();
+      setLaunchMode(mode);
+      setLaunchChecked(true);
+
+      if (mode === 'install' || mode === 'uninstall') {
+        return;
+      }
+
+      if (mode === 'updated') {
+        setShowThankYouBanner(true);
+      }
+
       const loaded = await loadDeckData();
       setData(loaded);
       sfx.setEnabled(loaded.settings.soundEnabled);
       sfx.setPreset(loaded.settings.notificationSound);
       sfx.setCustomSoundPath(loaded.settings.customSoundPath);
 
-      unsub = await listenNativeModeSwitch((mode) => {
-        setViewMode(mode);
+      unsub = await listenNativeModeSwitch((m) => {
+        setViewMode(m);
       });
+
+      // Automatic background update check 7 seconds after startup (Windows & Android)
+      updateTimer = setTimeout(async () => {
+        try {
+          const info = await checkUpdates();
+          if (info && info.available) {
+            setAutoUpdateInfo(info);
+            if (!isAndroidDevice()) {
+              setViewMode('app');
+              await setNativeWindowMode('app');
+            }
+            setIsAutoUpdateOpen(true);
+          }
+        } catch {}
+      }, 7000);
     }
     init();
 
     return () => {
       if (unsub) unsub();
+      if (updateTimer) clearTimeout(updateTimer);
     };
   }, []);
 
-  // Sync audio service whenever settings change
   useEffect(() => {
     if (!data) return;
     sfx.setEnabled(data.settings.soundEnabled);
@@ -74,54 +121,48 @@ export const App: React.FC = () => {
         const diffSec = Math.round((target.getTime() - now.getTime()) / 1000);
         const stages = { ...(task.reminderStages || {}) };
 
-        // Stage 1: 1 minute before
         if (diffSec <= 70 && diffSec >= 20 && !stages.pre1) {
           stages.pre1 = true;
           mutated = true;
-          const subtitle = `Upcoming at ${task.dueTime}`;
           sendNativeNotification('D-Deck (Upcoming in 1m)', task.title);
           sfx.playReminderChime();
           setActiveToast({
             id: `${task.id}-pre1`,
             taskId: task.id,
             title: task.title,
-            subtitle,
+            subtitle: `Upcoming at ${task.dueTime}`,
             stage: 'pre1',
           });
           return { ...task, reminderStages: stages };
         }
 
-        // Stage 2: Exact time
         if (diffSec <= 15 && diffSec >= -35 && !stages.exact) {
           stages.exact = true;
           mutated = true;
-          const subtitle = `Scheduled now (${task.dueTime})`;
           sendNativeNotification('D-Deck Reminder', `${task.title} (${task.dueTime})`);
           sfx.playReminderChime();
           setActiveToast({
             id: `${task.id}-exact`,
             taskId: task.id,
             title: task.title,
-            subtitle,
+            subtitle: `Scheduled now (${task.dueTime})`,
             stage: 'exact',
           });
           return { ...task, reminderStages: stages };
         }
 
-        // Stage 3: Repeat every minute while pending
         if (diffSec <= -45) {
           const overdueMin = Math.floor(Math.abs(diffSec) / 60);
           if (overdueMin >= 1 && stages.lastMinuteNotified !== overdueMin) {
             stages.lastMinuteNotified = overdueMin;
             mutated = true;
-            const subtitle = `${overdueMin}m overdue — tap Done or +10m Snooze`;
             sendNativeNotification(`D-Deck Reminder (+${overdueMin}m)`, task.title);
             sfx.playReminderChime();
             setActiveToast({
               id: `${task.id}-od-${overdueMin}`,
               taskId: task.id,
               title: task.title,
-              subtitle,
+              subtitle: `${overdueMin}m overdue — tap Done or +10m Snooze`,
               stage: 'overdue',
             });
             return { ...task, reminderStages: stages };
@@ -140,6 +181,19 @@ export const App: React.FC = () => {
 
     return () => clearInterval(timer);
   }, [data]);
+
+  if (!launchChecked) {
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-[#0C0D11] text-white text-xs">
+        Loading D-Deck...
+      </div>
+    );
+  }
+
+  // Dedicated Translucent Custom Installer & Uninstaller Screen
+  if (launchMode === 'install' || launchMode === 'uninstall') {
+    return <InstallerView mode={launchMode} />;
+  }
 
   const commitData = (next: DeckData) => {
     setData(next);
@@ -315,6 +369,50 @@ export const App: React.FC = () => {
         onSnooze={handleSnoozeTask}
         onDismiss={() => setActiveToast(null)}
       />
+
+      {/* Automatic Update Popup (Appears 7s after startup on new release) */}
+      <PatchNoticeModal
+        isOpen={isAutoUpdateOpen}
+        updateInfo={autoUpdateInfo}
+        theme={activeTheme}
+        onClose={() => setIsAutoUpdateOpen(false)}
+      />
+
+      {/* Post-Update Celebration Card */}
+      {showThankYouBanner && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
+          onClick={() => setShowThankYouBanner(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl p-6 text-center space-y-3 shadow-2xl"
+            style={{
+              background: activeTheme.surfaceBg,
+              color: activeTheme.text,
+              border: `1px solid ${activeTheme.border}`,
+              backdropFilter: `blur(${activeTheme.blurPx}px)`,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-11 h-11 mx-auto rounded-xl bg-emerald-400/20 flex items-center justify-center">
+              <CheckCircle2 className="w-6 h-6 text-emerald-400" />
+            </div>
+            <h3 className="text-base font-semibold">
+              Thank you for installing D-Deck v{APP_VERSION}!
+            </h3>
+            <p className="text-xs opacity-75">
+              Your app has been updated seamlessly with zero data loss. Crafted by Code &amp; Chaos.
+            </p>
+            <button
+              onClick={() => setShowThankYouBanner(false)}
+              className="px-5 py-2 rounded-lg text-xs font-semibold"
+              style={{ background: activeTheme.accent, color: activeTheme.accentText }}
+            >
+              Continue
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

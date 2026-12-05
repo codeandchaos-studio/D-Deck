@@ -8,7 +8,7 @@ import {
 } from '@tauri-apps/plugin-notification';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { open as openShell } from '@tauri-apps/plugin-shell';
-import type { DeckData, ViewMode } from '../types';
+import type { DeckData, LaunchMode, UpdateProgress, ViewMode } from '../types';
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -17,6 +17,85 @@ export function isTauriRuntime(): boolean {
 export function isAndroidDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
   return /android/i.test(navigator.userAgent || '');
+}
+
+export async function getLaunchMode(): Promise<LaunchMode> {
+  if (!isTauriRuntime() || isAndroidDevice()) return 'app';
+  try {
+    return await invoke<LaunchMode>('get_launch_mode');
+  } catch {
+    return 'app';
+  }
+}
+
+export async function runCustomInstall(
+  createDesktopShortcut: boolean,
+  startupOnBoot: boolean
+): Promise<string> {
+  return await invoke<string>('run_custom_install', {
+    createDesktopShortcut,
+    startupOnBoot,
+  });
+}
+
+export async function launchInstalledApp(): Promise<void> {
+  await invoke('launch_installed_app');
+}
+
+export async function runCustomUninstall(deleteUserData: boolean): Promise<void> {
+  await invoke('run_custom_uninstall', { deleteUserData });
+}
+
+export async function closeInstallerWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().close();
+  } catch {}
+}
+
+export async function startInAppUpdate(
+  windowsUrl: string,
+  androidUrl?: string
+): Promise<boolean> {
+  if (isAndroidDevice()) {
+    const bridge = (window as unknown as {
+      DDeckAndroid?: { downloadAndInstallApk?: (u: string) => void };
+    }).DDeckAndroid;
+    if (bridge?.downloadAndInstallApk && androidUrl) {
+      bridge.downloadAndInstallApk(androidUrl);
+      return true;
+    }
+    if (androidUrl) {
+      await openExternalUrl(androidUrl);
+      return true;
+    }
+    return false;
+  }
+
+  if (!isTauriRuntime()) return false;
+  return await invoke<boolean>('start_in_app_update', { url: windowsUrl });
+}
+
+export async function applyUpdateAndRestart(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('apply_update_and_restart');
+}
+
+export async function listenUpdateProgress(
+  cb: (p: UpdateProgress) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return await listen<UpdateProgress>('deck:update-progress', (e) => cb(e.payload));
+}
+
+export async function listenUpdateComplete(cb: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return await listen('deck:update-complete', () => cb());
+}
+
+export async function listenUpdateError(cb: (msg: string) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return await listen<string>('deck:update-error', (e) => cb(e.payload));
 }
 
 export async function loadDeckFromNative(): Promise<DeckData | null> {
@@ -122,9 +201,18 @@ export async function requestAllReminderPermissions(): Promise<boolean> {
 }
 
 export async function pinAndroidWidgetToHome(): Promise<boolean> {
-  if (!isTauriRuntime() || !isAndroidDevice()) return false;
+  if (!isAndroidDevice()) return false;
   try {
-    return await invoke<boolean>('pin_android_widget');
+    const bridge = (window as unknown as {
+      DDeckAndroid?: { pinWidget?: () => boolean };
+    }).DDeckAndroid;
+    if (bridge?.pinWidget) {
+      return bridge.pinWidget();
+    }
+    if (isTauriRuntime()) {
+      return await invoke<boolean>('pin_android_widget');
+    }
+    return false;
   } catch {
     return false;
   }
