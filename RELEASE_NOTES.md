@@ -1,4 +1,4 @@
-# 🚀 D-Deck Release v2.3.3
+# 🚀 D-Deck Release v3.0.0
 > **Futuristic Desktop HUD Widget & Personal Command Center**
 > Built by **Code & Chaos** — *We Built Stuff*
 > Official Studio: [codeandchaos.dpdns.org](https://codeandchaos.dpdns.org/)
@@ -6,15 +6,17 @@
 ---
 
 ### ✨ Key Highlights & New Features in this Build
-- Chore(branding): update official studio website url to https://codeandchaos.dpdns.org/
+- **New**: Add custom translucent Code & Chaos installer/uninstaller and cross-platform startup auto-updater
+- **New**: Rebuild D-Deck with Rust, Tauri v2, Three.js, 12 themes, compact desktop widget, and Android app with home/lock screen widget
 
 ---
 
 ### 📦 Downloads & Binaries
-| File | Description | Download |
+| Platform | File | Description |
 | :--- | :--- | :--- |
-| **Windows Installer** | Recommended for Windows 10/11 with desktop shortcut & auto-start | `D-Deck-Setup-2.3.3.exe` |
-| **Windows Portable** | Zero installation single executable, runs immediately from USB or folder | `D-Deck-Portable-2.3.3.exe` |
+| **Windows Installer** | `D-Deck-Setup-3.0.0.exe` | Recommended Windows installer with desktop shortcut & auto-start |
+| **Windows Portable** | `D-Deck-Portable-3.0.0.exe` | Single standalone executable, runs immediately from any folder |
+| **Android APK** | `D-Deck-Android-3.0.0.apk` | Native Android mobile app with Home/Lock screen widget & reminders |
 
 ---
 *Open Source • MIT License • Crafted by [Code & Chaos](https://codeandchaos.dpdns.org/)*
