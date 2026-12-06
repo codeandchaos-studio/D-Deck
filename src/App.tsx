@@ -85,20 +85,22 @@ export const App: React.FC = () => {
         setQuickCaptureTrigger((n) => n + 1);
       });
 
-      // Automatic background update check 7 seconds after startup (Windows & Android)
-      updateTimer = setTimeout(async () => {
-        try {
-          const info = await checkUpdates();
-          if (info && info.available) {
-            setAutoUpdateInfo(info);
-            if (!isAndroidDevice()) {
-              setViewMode('app');
-              await setNativeWindowMode('app');
+      // Automatic background update check 7 seconds after startup (skip on immediate post-update boot)
+      if (mode !== 'updated') {
+        updateTimer = setTimeout(async () => {
+          try {
+            const info = await checkUpdates();
+            if (info && info.available) {
+              setAutoUpdateInfo(info);
+              if (!isAndroidDevice()) {
+                setViewMode('app');
+                await setNativeWindowMode('app');
+              }
+              setIsAutoUpdateOpen(true);
             }
-            setIsAutoUpdateOpen(true);
-          }
-        } catch {}
-      }, 7000);
+          } catch {}
+        }, 7000);
+      }
     }
     init();
 

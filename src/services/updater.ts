@@ -1,7 +1,8 @@
 import type { UpdateInfo } from '../types';
+import pkg from '../../package.json';
 
 const REPO = 'codeandchaos-studio/D-Deck';
-export const APP_VERSION = '3.0.0';
+export const APP_VERSION: string = (pkg.version || '3.0.0').replace(/^v/, '').trim();
 
 function compareSemver(v1: string, v2: string): number {
   const clean1 = (v1 || '').replace(/^v/, '').trim();

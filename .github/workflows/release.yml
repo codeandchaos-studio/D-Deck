@@ -36,6 +36,12 @@ jobs:
       - name: Install Dependencies
         run: npm install
 
+      - name: Sync Version from Release Tag
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name || inputs.release_version }}"
+          node scripts/sync-version.mjs "$tag"
+
       - name: Build Windows Tauri App
         run: npx tauri build --no-bundle
 
@@ -100,6 +106,12 @@ jobs:
 
       - name: Install Dependencies
         run: npm install
+
+      - name: Sync Version from Release Tag
+        shell: bash
+        run: |
+          TAG="${{ github.ref_name || inputs.release_version }}"
+          node scripts/sync-version.mjs "$TAG"
 
       - name: Build & Sign Android APK
         env:
