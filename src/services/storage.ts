@@ -1,7 +1,9 @@
-import type { DeckData, AppSettings } from '../types';
+import type { DeckData, AppSettings, TaskList, TaskItem } from '../types';
 import { loadDeckFromNative, saveDeckToNative } from './platform';
 
-const STORAGE_KEY = 'd_deck_v3_data';
+const STORAGE_KEY = 'd_deck_data';
+const LEGACY_STORAGE_KEYS = ['d_deck_v3_data'];
+export const CURRENT_SCHEMA_VERSION = 3;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'obsidian',
@@ -9,13 +11,29 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notificationSound: 'fluent',
   notificationsEnabled: true,
   soundEnabled: true,
+  soundVolume: 90,
+  snoozeMinutes: 10,
+  quietHoursEnabled: false,
+  quietHoursStart: '22:30',
+  quietHoursEnd: '07:30',
   alwaysOnTop: true,
   startupOnBoot: false,
   widgetCollapsed: false,
+  startMode: 'widget',
+  closeBehavior: 'tray',
+  autoHideWidgetOverApps: true,
+  widgetOpacity: 100,
+  widgetSnapCorner: 'top-right',
+  defaultStartupList: 'inbox',
+  shortcutToggleWidget: 'CommandOrControl+Shift+D',
+  shortcutSwitchMode: 'CommandOrControl+Shift+E',
+  shortcutQuickCapture: 'CommandOrControl+Shift+N',
+  autoBackupOnUpdate: true,
 };
 
 // Strictly zero dummy or generic sample tasks — starts clean with Quick Tasks list ready
 export const DEFAULT_DATA: DeckData = {
+  schemaVersion: CURRENT_SCHEMA_VERSION,
   lists: [
     {
       id: 'inbox',
@@ -28,17 +46,99 @@ export const DEFAULT_DATA: DeckData = {
   settings: DEFAULT_SETTINGS,
 };
 
-function sanitizeData(raw: Partial<DeckData> | null): DeckData {
-  if (!raw) return DEFAULT_DATA;
-  const lists = Array.isArray(raw.lists) && raw.lists.length > 0
-    ? raw.lists
-    : DEFAULT_DATA.lists;
-  const tasks = Array.isArray(raw.tasks) ? raw.tasks : [];
+interface LegacyV2Task {
+  id?: string;
+  title?: string;
+  description?: string;
+  category?: string;
+  completed?: boolean;
+  createdAt?: string;
+  completedAt?: string;
+  dueDate?: string;
+  dueTime?: string;
+  reminderEnabled?: boolean;
+  reminderStages?: TaskItem['reminderStages'];
+}
+
+export function sanitizeData(raw: Partial<DeckData> | Record<string, unknown> | null): DeckData {
+  if (!raw || typeof raw !== 'object') return DEFAULT_DATA;
+  const obj = raw as Record<string, unknown>;
+
+  // Handle legacy v2.x JSON structure (had `tasks` + `category`, without `lists`)
+  let lists: TaskList[] = Array.isArray(obj.lists) && obj.lists.length > 0
+    ? (obj.lists as TaskList[])
+    : [...DEFAULT_DATA.lists];
+  let tasks: TaskItem[] = [];
+
+  if (Array.isArray(obj.tasks)) {
+    const listMap = new Map<string, TaskList>(lists.map((l) => [l.id, l]));
+    tasks = (obj.tasks as Array<TaskItem & LegacyV2Task>).map((t, idx) => {
+      let listId = t.listId;
+      if (!listId) {
+        const cat = (t.category || '').trim();
+        if (cat && cat.toLowerCase() !== 'general' && cat.toLowerCase() !== 'quick tasks') {
+          const slug = 'list-' + cat.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+          if (!listMap.has(slug)) {
+            listMap.set(slug, {
+              id: slug,
+              name: cat.charAt(0).toUpperCase() + cat.slice(1),
+              icon: '📋',
+              createdAt: t.createdAt || new Date().toISOString(),
+            });
+          }
+          listId = slug;
+        } else {
+          listId = lists[0]?.id || 'inbox';
+        }
+      }
+      return {
+        id: t.id || `task-migrated-${Date.now()}-${idx}`,
+        listId,
+        title: t.title || 'Untitled item',
+        notes: t.notes ?? t.description,
+        completed: Boolean(t.completed),
+        createdAt: t.createdAt || new Date().toISOString(),
+        completedAt: t.completedAt,
+        dueDate: t.dueDate,
+        dueTime: t.dueTime,
+        reminderEnabled: t.reminderEnabled,
+        reminderStages: t.reminderStages,
+      };
+    });
+    lists = Array.from(listMap.values());
+  }
+
+  const rawSettings = (obj.settings || {}) as Partial<AppSettings>;
   const settings: AppSettings = {
     ...DEFAULT_SETTINGS,
-    ...(raw.settings || {}),
+    ...rawSettings,
   };
-  return { lists, tasks, settings };
+  return { schemaVersion: CURRENT_SCHEMA_VERSION, lists, tasks, settings };
+}
+
+export function mergeDeckData(base: DeckData, incoming: DeckData): DeckData {
+  const listIds = new Set(base.lists.map((l) => l.id));
+  const mergedLists = [...base.lists];
+  for (const l of incoming.lists) {
+    if (!listIds.has(l.id)) {
+      listIds.add(l.id);
+      mergedLists.push(l);
+    }
+  }
+  const taskIds = new Set(base.tasks.map((t) => t.id));
+  const mergedTasks = [...base.tasks];
+  for (const t of incoming.tasks) {
+    if (!taskIds.has(t.id)) {
+      taskIds.add(t.id);
+      mergedTasks.push(t);
+    }
+  }
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    lists: mergedLists,
+    tasks: mergedTasks,
+    settings: base.settings,
+  };
 }
 
 export async function loadDeckData(): Promise<DeckData> {
@@ -51,12 +151,16 @@ export async function loadDeckData(): Promise<DeckData> {
     return clean;
   }
 
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      return sanitizeData(JSON.parse(raw));
-    }
-  } catch {}
+  for (const key of [STORAGE_KEY, ...LEGACY_STORAGE_KEYS]) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const clean = sanitizeData(JSON.parse(raw));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+        return clean;
+      }
+    } catch {}
+  }
 
   return DEFAULT_DATA;
 }

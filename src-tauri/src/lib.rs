@@ -1,15 +1,37 @@
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 #[cfg(desktop)]
+use std::sync::{Arc, Mutex};
+#[cfg(desktop)]
+use std::time::{Duration, Instant};
+#[cfg(desktop)]
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
-    Emitter, LogicalPosition, LogicalSize,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Emitter, LogicalPosition, LogicalSize, WindowEvent,
 };
+
+fn default_theme() -> String { "obsidian".to_string() }
+fn default_notification_theme() -> String { "match".to_string() }
+fn default_notification_sound() -> String { "fluent".to_string() }
+fn default_true() -> bool { true }
+fn default_volume() -> u32 { 90 }
+fn default_snooze() -> u32 { 10 }
+fn default_quiet_start() -> String { "22:30".to_string() }
+fn default_quiet_end() -> String { "07:30".to_string() }
+fn default_start_mode() -> String { "widget".to_string() }
+fn default_close_behavior() -> String { "tray".to_string() }
+fn default_opacity() -> u32 { 100 }
+fn default_snap_corner() -> String { "top-right".to_string() }
+fn default_startup_list() -> String { "inbox".to_string() }
+fn default_shortcut_toggle() -> String { "CommandOrControl+Shift+D".to_string() }
+fn default_shortcut_switch() -> String { "CommandOrControl+Shift+E".to_string() }
+fn default_shortcut_capture() -> String { "CommandOrControl+Shift+N".to_string() }
+fn default_schema_version() -> u32 { 3 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,29 +69,95 @@ pub struct TaskItem {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
+    #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_notification_theme")]
     pub notification_theme: String,
+    #[serde(default = "default_notification_sound")]
     pub notification_sound: String,
+    #[serde(default)]
     pub custom_sound_path: Option<String>,
+    #[serde(default)]
+    pub custom_sound_name: Option<String>,
+    #[serde(default = "default_true")]
     pub notifications_enabled: bool,
+    #[serde(default = "default_true")]
     pub sound_enabled: bool,
+    #[serde(default = "default_volume")]
+    pub sound_volume: u32,
+    #[serde(default = "default_snooze")]
+    pub snooze_minutes: u32,
+    #[serde(default)]
+    pub quiet_hours_enabled: bool,
+    #[serde(default = "default_quiet_start")]
+    pub quiet_hours_start: String,
+    #[serde(default = "default_quiet_end")]
+    pub quiet_hours_end: String,
+    #[serde(default = "default_true")]
     pub always_on_top: bool,
+    #[serde(default)]
     pub startup_on_boot: bool,
+    #[serde(default)]
     pub widget_collapsed: bool,
+    #[serde(default = "default_start_mode")]
+    pub start_mode: String,
+    #[serde(default = "default_close_behavior")]
+    pub close_behavior: String,
+    #[serde(default = "default_true")]
+    pub auto_hide_widget_over_apps: bool,
+    #[serde(default = "default_opacity")]
+    pub widget_opacity: u32,
+    #[serde(default = "default_snap_corner")]
+    pub widget_snap_corner: String,
+    #[serde(default)]
+    pub widget_x: Option<f64>,
+    #[serde(default)]
+    pub widget_y: Option<f64>,
+    #[serde(default = "default_startup_list")]
+    pub default_startup_list: String,
+    #[serde(default = "default_shortcut_toggle")]
+    pub shortcut_toggle_widget: String,
+    #[serde(default = "default_shortcut_switch")]
+    pub shortcut_switch_mode: String,
+    #[serde(default = "default_shortcut_capture")]
+    pub shortcut_quick_capture: String,
+    #[serde(default = "default_true")]
+    pub auto_backup_on_update: bool,
+    #[serde(default)]
+    pub sync_folder_path: Option<String>,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            theme: "obsidian".to_string(),
-            notification_theme: "match".to_string(),
-            notification_sound: "fluent".to_string(),
+            theme: default_theme(),
+            notification_theme: default_notification_theme(),
+            notification_sound: default_notification_sound(),
             custom_sound_path: None,
+            custom_sound_name: None,
             notifications_enabled: true,
             sound_enabled: true,
+            sound_volume: default_volume(),
+            snooze_minutes: default_snooze(),
+            quiet_hours_enabled: false,
+            quiet_hours_start: default_quiet_start(),
+            quiet_hours_end: default_quiet_end(),
             always_on_top: true,
             startup_on_boot: false,
             widget_collapsed: false,
+            start_mode: default_start_mode(),
+            close_behavior: default_close_behavior(),
+            auto_hide_widget_over_apps: true,
+            widget_opacity: default_opacity(),
+            widget_snap_corner: default_snap_corner(),
+            widget_x: None,
+            widget_y: None,
+            default_startup_list: default_startup_list(),
+            shortcut_toggle_widget: default_shortcut_toggle(),
+            shortcut_switch_mode: default_shortcut_switch(),
+            shortcut_quick_capture: default_shortcut_capture(),
+            auto_backup_on_update: true,
+            sync_folder_path: None,
         }
     }
 }
@@ -77,14 +165,20 @@ impl Default for AppSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeckData {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    #[serde(default)]
     pub lists: Vec<TaskList>,
+    #[serde(default)]
     pub tasks: Vec<TaskItem>,
+    #[serde(default)]
     pub settings: AppSettings,
 }
 
 impl Default for DeckData {
     fn default() -> Self {
         Self {
+            schema_version: default_schema_version(),
             lists: vec![TaskList {
                 id: "inbox".to_string(),
                 name: "Quick Tasks".to_string(),
@@ -99,11 +193,68 @@ impl Default for DeckData {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CustomSoundChoice {
+    pub path: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataStorageInfo {
+    pub data_file_path: String,
+    pub legacy_found: bool,
+    pub backup_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateProgressPayload {
     pub percent: u32,
     pub downloaded_mb: String,
     pub total_mb: String,
 }
+
+#[cfg(desktop)]
+#[derive(Debug, Clone)]
+pub struct RuntimeState {
+    pub view_mode: String,
+    pub auto_hide_over_apps: bool,
+    pub close_behavior: String,
+    pub always_on_top: bool,
+    pub widget_snap_corner: String,
+    pub manual_hidden: bool,
+    pub peek_over_app: bool,
+    pub peek_grace_until: Option<Instant>,
+    pub suppress_auto_hide_until: Option<Instant>,
+    pub shortcut_toggle: String,
+    pub shortcut_switch: String,
+    pub shortcut_capture: String,
+    pub open_app_arg: bool,
+}
+
+#[cfg(desktop)]
+impl Default for RuntimeState {
+    fn default() -> Self {
+        Self {
+            view_mode: "widget".to_string(),
+            auto_hide_over_apps: true,
+            close_behavior: "tray".to_string(),
+            always_on_top: true,
+            widget_snap_corner: "top-right".to_string(),
+            manual_hidden: false,
+            peek_over_app: false,
+            peek_grace_until: None,
+            suppress_auto_hide_until: None,
+            shortcut_toggle: default_shortcut_toggle(),
+            shortcut_switch: default_shortcut_switch(),
+            shortcut_capture: default_shortcut_capture(),
+            open_app_arg: false,
+        }
+    }
+}
+
+#[cfg(desktop)]
+pub struct SharedRuntimeState(pub Arc<Mutex<RuntimeState>>);
 
 fn detect_launch_mode() -> String {
     let args: Vec<String> = env::args().collect();
@@ -126,7 +277,7 @@ fn detect_launch_mode() -> String {
     "app".to_string()
 }
 
-fn data_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+fn data_dir_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_data_dir()
@@ -134,7 +285,307 @@ fn data_file_path(app: &AppHandle) -> Result<PathBuf, String> {
     if !dir.exists() {
         fs::create_dir_all(&dir).map_err(|e| format!("Failed creating data dir: {e}"))?;
     }
-    Ok(dir.join("d-deck-v3-data.json"))
+    Ok(dir)
+}
+
+fn data_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(data_dir_path(app)?.join("d-deck-data.json"))
+}
+
+fn legacy_v3_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(data_dir_path(app)?.join("d-deck-v3-data.json"))
+}
+
+fn legacy_v2_file_path() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = env::var("APPDATA") {
+            let p = PathBuf::from(appdata).join("d-deck").join("d-deck-data.json");
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn parse_legacy_v2_json(raw: &str) -> Option<DeckData> {
+    let val: serde_json::Value = serde_json::from_str(raw).ok()?;
+    // If it already matches v3 schema (`lists` present and non-empty), parse directly
+    if val.get("lists").and_then(|v| v.as_array()).is_some() {
+        if let Ok(mut parsed) = serde_json::from_value::<DeckData>(val.clone()) {
+            if parsed.lists.is_empty() {
+                parsed.lists = DeckData::default().lists;
+            }
+            parsed.schema_version = 3;
+            return Some(parsed);
+        }
+    }
+
+    let mut out = DeckData::default();
+    let mut list_ids: std::collections::HashSet<String> =
+        out.lists.iter().map(|l| l.id.clone()).collect();
+
+    if let Some(tasks_arr) = val.get("tasks").and_then(|v| v.as_array()) {
+        for (idx, t) in tasks_arr.iter().enumerate() {
+            let id = t
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("task-v2-{idx}"));
+            let title = t
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Untitled Task")
+                .to_string();
+            let notes = t
+                .get("notes")
+                .or_else(|| t.get("description"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let completed = t.get("completed").and_then(|v| v.as_bool()).unwrap_or(false);
+            let created_at = t
+                .get("createdAt")
+                .and_then(|v| v.as_str())
+                .unwrap_or("2026-01-01T00:00:00.000Z")
+                .to_string();
+            let completed_at = t
+                .get("completedAt")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let due_date = t
+                .get("dueDate")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let due_time = t
+                .get("dueTime")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let reminder_enabled = t.get("reminderEnabled").and_then(|v| v.as_bool());
+            let reminder_stages = t
+                .get("reminderStages")
+                .and_then(|v| serde_json::from_value::<ReminderStages>(v.clone()).ok());
+
+            let raw_cat = t
+                .get("category")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let list_id = if !raw_cat.is_empty()
+                && !raw_cat.eq_ignore_ascii_case("general")
+                && !raw_cat.eq_ignore_ascii_case("quick tasks")
+            {
+                let slug: String = raw_cat
+                    .to_lowercase()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                    .collect();
+                let list_id = format!("list-{}", slug.trim_matches('-'));
+                if !list_ids.contains(&list_id) {
+                    list_ids.insert(list_id.clone());
+                    let mut chars = raw_cat.chars();
+                    let label = match chars.next() {
+                        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                        None => raw_cat.to_string(),
+                    };
+                    out.lists.push(TaskList {
+                        id: list_id.clone(),
+                        name: label,
+                        icon: "📋".to_string(),
+                        created_at: created_at.clone(),
+                    });
+                }
+                list_id
+            } else {
+                "inbox".to_string()
+            };
+
+            out.tasks.push(TaskItem {
+                id,
+                list_id,
+                title,
+                notes,
+                completed,
+                created_at,
+                completed_at,
+                due_date,
+                due_time,
+                reminder_enabled,
+                reminder_stages,
+            });
+        }
+    }
+
+    if let Some(s) = val.get("settings") {
+        if let Some(v) = s.get("startupOnBoot").and_then(|x| x.as_bool()) {
+            out.settings.startup_on_boot = v;
+        }
+        if let Some(v) = s.get("alwaysOnTop").and_then(|x| x.as_bool()) {
+            out.settings.always_on_top = v;
+        }
+        if let Some(v) = s.get("notificationsEnabled").and_then(|x| x.as_bool()) {
+            out.settings.notifications_enabled = v;
+        }
+        if let Some(v) = s.get("soundEnabled").and_then(|x| x.as_bool()) {
+            out.settings.sound_enabled = v;
+        }
+        if let Some(v) = s.get("customSoundPath").and_then(|x| x.as_str()) {
+            if !v.is_empty() {
+                out.settings.custom_sound_path = Some(v.to_string());
+                out.settings.custom_sound_name = Path::new(v)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.to_string());
+                out.settings.notification_sound = "custom".to_string();
+            }
+        }
+        if let Some(v) = s.get("widgetOpacity").and_then(|x| x.as_f64()) {
+            let pct = if v <= 1.0 { (v * 100.0).round() as u32 } else { v.round() as u32 };
+            out.settings.widget_opacity = pct.clamp(65, 100);
+        }
+    }
+
+    Some(out)
+}
+
+fn merge_deck_records(base: &mut DeckData, incoming: DeckData) {
+    let mut existing_lists: std::collections::HashSet<String> =
+        base.lists.iter().map(|l| l.id.clone()).collect();
+    for list in incoming.lists {
+        if !existing_lists.contains(&list.id) {
+            existing_lists.insert(list.id.clone());
+            base.lists.push(list);
+        }
+    }
+
+    let mut existing_tasks: std::collections::HashSet<String> =
+        base.tasks.iter().map(|t| t.id.clone()).collect();
+    for task in incoming.tasks {
+        if !existing_tasks.contains(&task.id) {
+            existing_tasks.insert(task.id.clone());
+            base.tasks.push(task);
+        }
+    }
+}
+
+fn create_backup_snapshot(app: &AppHandle, label: &str) {
+    if let Ok(path) = data_file_path(app) {
+        if !path.exists() {
+            return;
+        }
+        if let Ok(dir) = data_dir_path(app) {
+            let backups_dir = dir.join("backups");
+            let _ = fs::create_dir_all(&backups_dir);
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let backup_path = backups_dir.join(format!("d-deck-{label}-{secs}.json"));
+            let _ = fs::copy(&path, &backup_path);
+
+            // Keep only the 6 newest snapshots
+            if let Ok(entries) = fs::read_dir(&backups_dir) {
+                let mut files: Vec<(u64, PathBuf)> = entries
+                    .filter_map(|e| e.ok())
+                    .filter_map(|e| {
+                        let p = e.path();
+                        let modified = e
+                            .metadata()
+                            .ok()
+                            .and_then(|m| m.modified().ok())
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        Some((modified, p))
+                    })
+                    .collect();
+                files.sort_by(|a, b| b.0.cmp(&a.0));
+                for (_, old_path) in files.into_iter().skip(6) {
+                    let _ = fs::remove_file(old_path);
+                }
+            }
+        }
+    }
+}
+
+fn persist_deck_to_disk(app: &AppHandle, data: &DeckData) -> Result<(), String> {
+    let path = data_file_path(app)?;
+    let serialized = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
+    let temp_path = path.with_extension("json.tmp");
+    fs::write(&temp_path, &serialized).map_err(|e| e.to_string())?;
+    if fs::rename(&temp_path, &path).is_err() {
+        fs::write(&path, &serialized).map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(&temp_path);
+    }
+
+    if let Some(ref sync_dir) = data.settings.sync_folder_path {
+        let trimmed = sync_dir.trim();
+        if !trimmed.is_empty() {
+            let sync_path = Path::new(trimmed);
+            if sync_path.exists() && sync_path.is_dir() {
+                let mirror_file = sync_path.join("d-deck-data.json");
+                let _ = fs::write(mirror_file, &serialized);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn load_or_migrate_deck_data(app: &AppHandle) -> Result<DeckData, String> {
+    let main_path = data_file_path(app)?;
+    let v3_path = legacy_v3_file_path(app)?;
+
+    let mut current: Option<DeckData> = None;
+    let mut dirty = false;
+
+    if main_path.exists() {
+        if let Ok(raw) = fs::read_to_string(&main_path) {
+            if let Ok(parsed) = serde_json::from_str::<DeckData>(&raw) {
+                current = Some(parsed);
+            }
+        }
+    }
+
+    if current.is_none() && v3_path.exists() {
+        if let Ok(raw) = fs::read_to_string(&v3_path) {
+            if let Ok(parsed) = serde_json::from_str::<DeckData>(&raw) {
+                current = Some(parsed);
+                dirty = true;
+            }
+        }
+    }
+
+    let mut resolved = current.unwrap_or_else(|| {
+        dirty = true;
+        DeckData::default()
+    });
+
+    if resolved.lists.is_empty() {
+        resolved.lists = DeckData::default().lists;
+        dirty = true;
+    }
+
+    // Check if an automated v2.3 -> v3.x migration is still needed (only auto-merge once if current store has no tasks)
+    if resolved.tasks.is_empty() {
+        if let Some(v2_path) = legacy_v2_file_path() {
+            if let Ok(raw) = fs::read_to_string(&v2_path) {
+                if let Some(v2_data) = parse_legacy_v2_json(&raw) {
+                    if !v2_data.tasks.is_empty() || v2_data.lists.len() > 1 {
+                        merge_deck_records(&mut resolved, v2_data);
+                        dirty = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if dirty || !main_path.exists() {
+        resolved.schema_version = 3;
+        let _ = persist_deck_to_disk(app, &resolved);
+    }
+
+    Ok(resolved)
 }
 
 #[tauri::command]
@@ -144,24 +595,28 @@ fn get_launch_mode() -> String {
 
 #[tauri::command]
 fn get_deck_data(app: AppHandle) -> Result<DeckData, String> {
-    let path = data_file_path(&app)?;
-    if path.exists() {
-        let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        if let Ok(parsed) = serde_json::from_str::<DeckData>(&raw) {
-            return Ok(parsed);
-        }
-    }
-    let default_data = DeckData::default();
-    let serialized = serde_json::to_string_pretty(&default_data).map_err(|e| e.to_string())?;
-    let _ = fs::write(&path, serialized);
-    Ok(default_data)
+    load_or_migrate_deck_data(&app)
 }
 
 #[tauri::command]
-fn save_deck_data(app: AppHandle, data: DeckData) -> Result<bool, String> {
-    let path = data_file_path(&app)?;
-    let serialized = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-    fs::write(&path, serialized).map_err(|e| e.to_string())?;
+fn save_deck_data(app: AppHandle, mut data: DeckData) -> Result<bool, String> {
+    data.schema_version = 3;
+    persist_deck_to_disk(&app, &data)?;
+
+    #[cfg(desktop)]
+    {
+        if let Some(shared) = app.try_state::<SharedRuntimeState>() {
+            if let Ok(mut st) = shared.0.lock() {
+                st.auto_hide_over_apps = data.settings.auto_hide_widget_over_apps;
+                st.close_behavior = data.settings.close_behavior.clone();
+                st.always_on_top = data.settings.always_on_top;
+                st.widget_snap_corner = data.settings.widget_snap_corner.clone();
+                st.shortcut_toggle = data.settings.shortcut_toggle_widget.clone();
+                st.shortcut_switch = data.settings.shortcut_switch_mode.clone();
+                st.shortcut_capture = data.settings.shortcut_quick_capture.clone();
+            }
+        }
+    }
 
     #[cfg(target_os = "android")]
     {
@@ -184,6 +639,132 @@ fn save_deck_data(app: AppHandle, data: DeckData) -> Result<bool, String> {
     }
 
     Ok(true)
+}
+
+#[tauri::command]
+fn import_legacy_v2_data(app: AppHandle) -> Result<Option<DeckData>, String> {
+    if let Some(v2_path) = legacy_v2_file_path() {
+        let raw = fs::read_to_string(&v2_path).map_err(|e| e.to_string())?;
+        if let Some(v2_data) = parse_legacy_v2_json(&raw) {
+            let mut current = load_or_migrate_deck_data(&app)?;
+            merge_deck_records(&mut current, v2_data);
+            persist_deck_to_disk(&app, &current)?;
+            return Ok(Some(current));
+        }
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+fn get_data_storage_info(app: AppHandle) -> Result<DataStorageInfo, String> {
+    let path = data_file_path(&app)?;
+    let dir = data_dir_path(&app)?;
+    let backups_dir = dir.join("backups");
+    let backup_count = fs::read_dir(backups_dir)
+        .map(|entries| entries.filter_map(|e| e.ok()).count())
+        .unwrap_or(0);
+    Ok(DataStorageInfo {
+        data_file_path: path.to_string_lossy().to_string(),
+        legacy_found: legacy_v2_file_path().is_some(),
+        backup_count,
+    })
+}
+
+fn to_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[tauri::command]
+fn save_custom_sound(app: AppHandle, source_path: String) -> Result<CustomSoundChoice, String> {
+    let src = PathBuf::from(&source_path);
+    if !src.exists() {
+        return Err("Selected audio file was not found.".to_string());
+    }
+    let orig_name = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("custom-sound.mp3")
+        .to_string();
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp3")
+        .to_lowercase();
+
+    let sounds_dir = data_dir_path(&app)?.join("sounds");
+    if !sounds_dir.exists() {
+        fs::create_dir_all(&sounds_dir).map_err(|e| e.to_string())?;
+    }
+
+    // Clear old cached chime files before storing the new selection
+    if let Ok(entries) = fs::read_dir(&sounds_dir) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+
+    let dest = sounds_dir.join(format!("custom-chime.{ext}"));
+    fs::copy(&src, &dest).map_err(|e| format!("Failed copying audio file: {e}"))?;
+
+    Ok(CustomSoundChoice {
+        path: dest.to_string_lossy().to_string(),
+        name: orig_name,
+    })
+}
+
+#[tauri::command]
+fn read_custom_sound_data(app: AppHandle, path: String) -> Result<String, String> {
+    let mut target = PathBuf::from(&path);
+    if !target.exists() {
+        if let Ok(dir) = data_dir_path(&app) {
+            let sounds_dir = dir.join("sounds");
+            if let Ok(entries) = fs::read_dir(sounds_dir) {
+                if let Some(first) = entries.filter_map(|e| e.ok()).next() {
+                    target = first.path();
+                }
+            }
+        }
+    }
+
+    if !target.exists() {
+        return Err("Custom sound file not found".to_string());
+    }
+
+    let bytes = fs::read(&target).map_err(|e| e.to_string())?;
+    let ext = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp3")
+        .to_lowercase();
+    let mime = match ext.as_str() {
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "m4a" | "aac" => "audio/mp4",
+        "flac" => "audio/flac",
+        _ => "audio/mpeg",
+    };
+
+    Ok(format!("data:{mime};base64,{}", to_base64(&bytes)))
 }
 
 #[cfg(target_os = "windows")]
@@ -221,7 +802,13 @@ fn create_windows_shortcut(lnk_path: &PathBuf, target_exe: &PathBuf) {
 }
 
 #[tauri::command]
-fn run_custom_install(create_desktop_shortcut: bool, startup_on_boot: bool) -> Result<String, String> {
+fn run_custom_install(
+    app: AppHandle,
+    create_desktop_shortcut: bool,
+    startup_on_boot: bool,
+) -> Result<String, String> {
+    create_backup_snapshot(&app, "pre-install");
+
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -236,6 +823,14 @@ fn run_custom_install(create_desktop_shortcut: bool, startup_on_boot: bool) -> R
         let current_exe = env::current_exe().map_err(|e| e.to_string())?;
 
         if current_exe != target_exe {
+            // Stop any background D-Deck instance so updating D-Deck.exe succeeds cleanly
+            let my_pid = std::process::id().to_string();
+            let _ = Command::new("taskkill")
+                .args(["/F", "/IM", "D-Deck.exe", "/FI", &format!("PID ne {my_pid}")])
+                .creation_flags(0x08000000)
+                .output();
+            std::thread::sleep(std::time::Duration::from_millis(350));
+
             fs::copy(&current_exe, &target_exe).map_err(|e| format!("Failed copying app: {e}"))?;
         }
 
@@ -254,7 +849,6 @@ fn run_custom_install(create_desktop_shortcut: bool, startup_on_boot: bool) -> R
             }
         }
 
-        // Register Windows Apps & Features Uninstall entry (No generic wizard)
         let uninstall_cmd = format!("\"{}\" --uninstall", target_exe.to_string_lossy());
         let icon_str = format!("{},0", target_exe.to_string_lossy());
         let reg_key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\D-Deck";
@@ -273,7 +867,6 @@ fn run_custom_install(create_desktop_shortcut: bool, startup_on_boot: bool) -> R
                 .output();
         }
 
-        // Startup registration
         if startup_on_boot {
             let _ = Command::new("reg")
                 .args([
@@ -321,6 +914,12 @@ fn run_custom_uninstall(app: AppHandle, delete_user_data: bool) -> Result<(), St
     {
         use std::os::windows::process::CommandExt;
         use std::process::Command;
+
+        let my_pid = std::process::id().to_string();
+        let _ = Command::new("taskkill")
+            .args(["/F", "/IM", "D-Deck.exe", "/FI", &format!("PID ne {my_pid}")])
+            .creation_flags(0x08000000)
+            .output();
 
         if let Ok(appdata) = env::var("APPDATA") {
             let start_lnk = PathBuf::from(appdata)
@@ -379,6 +978,8 @@ fn run_custom_uninstall(app: AppHandle, delete_user_data: bool) -> Result<(), St
 
 #[tauri::command]
 fn start_in_app_update(app: AppHandle, url: String) -> Result<bool, String> {
+    create_backup_snapshot(&app, "pre-update");
+
     #[cfg(target_os = "windows")]
     {
         use std::io::{BufRead, BufReader};
@@ -501,31 +1102,72 @@ fn apply_update_and_restart(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(desktop)]
+fn position_widget_window(win: &tauri::WebviewWindow, settings: &AppSettings) {
+    if settings.widget_snap_corner == "remember" {
+        if let (Some(x), Some(y)) = (settings.widget_x, settings.widget_y) {
+            let _ = win.set_position(LogicalPosition::new(x, y));
+            return;
+        }
+    }
+
+    if let Ok(Some(monitor)) = win.current_monitor() {
+        let size = monitor.size();
+        let scale = monitor.scale_factor();
+        let logical_w = size.width as f64 / scale;
+        let logical_h = size.height as f64 / scale;
+        let (x, y) = match settings.widget_snap_corner.as_str() {
+            "top-left" => (24.0, 28.0),
+            "bottom-right" => ((logical_w - 316.0).max(20.0), (logical_h - 265.0).max(28.0)),
+            _ => ((logical_w - 316.0).max(20.0), 32.0),
+        };
+        let _ = win.set_position(LogicalPosition::new(x, y));
+    }
+}
+
+#[cfg(desktop)]
+fn apply_window_mode_internal(app: &AppHandle, mode: &str, focus_window: bool) {
+    let saved = load_or_migrate_deck_data(app).unwrap_or_default();
+
+    if let Some(shared) = app.try_state::<SharedRuntimeState>() {
+        if let Ok(mut st) = shared.0.lock() {
+            st.view_mode = mode.to_string();
+            st.manual_hidden = false;
+            st.peek_over_app = false;
+            st.peek_grace_until = None;
+            st.suppress_auto_hide_until = Some(Instant::now() + Duration::from_millis(850));
+            st.always_on_top = saved.settings.always_on_top;
+            st.auto_hide_over_apps = saved.settings.auto_hide_widget_over_apps;
+            st.widget_snap_corner = saved.settings.widget_snap_corner.clone();
+        }
+    }
+
+    if let Some(win) = app.get_webview_window("main") {
+        if mode == "widget" {
+            let _ = win.set_skip_taskbar(true);
+            let _ = win.set_always_on_top(saved.settings.always_on_top);
+            let _ = win.set_size(LogicalSize::new(296.0, 210.0));
+            position_widget_window(&win, &saved.settings);
+        } else {
+            let _ = win.set_skip_taskbar(false);
+            let _ = win.set_always_on_top(false);
+            let _ = win.set_size(LogicalSize::new(1020.0, 680.0));
+            let _ = win.center();
+        }
+        let _ = win.unminimize();
+        let _ = win.show();
+        if focus_window {
+            let _ = win.set_focus();
+        }
+        let _ = win.emit("deck:mode-changed", mode);
+    }
+}
+
 #[tauri::command]
 fn set_window_mode(app: AppHandle, mode: String) -> Result<(), String> {
     #[cfg(desktop)]
     {
-        if let Some(win) = app.get_webview_window("main") {
-            let saved = get_deck_data(app.clone()).unwrap_or_default();
-            if mode == "widget" {
-                let _ = win.set_skip_taskbar(true);
-                let _ = win.set_always_on_top(saved.settings.always_on_top);
-                let _ = win.set_size(LogicalSize::new(296.0, 210.0));
-                if let Ok(Some(monitor)) = win.current_monitor() {
-                    let size = monitor.size();
-                    let scale = monitor.scale_factor();
-                    let logical_w = size.width as f64 / scale;
-                    let x = (logical_w - 316.0).max(20.0);
-                    let _ = win.set_position(LogicalPosition::new(x, 32.0));
-                }
-            } else {
-                let _ = win.set_skip_taskbar(false);
-                let _ = win.set_always_on_top(false);
-                let _ = win.set_size(LogicalSize::new(1020.0, 680.0));
-                let _ = win.center();
-            }
-            let _ = win.emit("deck:mode-changed", mode);
-        }
+        apply_window_mode_internal(&app, &mode, true);
     }
     #[cfg(not(desktop))]
     let _ = (app, mode);
@@ -534,9 +1176,97 @@ fn set_window_mode(app: AppHandle, mode: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn sync_runtime_settings(app: AppHandle) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        let saved = load_or_migrate_deck_data(&app)?;
+        let mut current_mode = "widget".to_string();
+        if let Some(shared) = app.try_state::<SharedRuntimeState>() {
+            if let Ok(mut st) = shared.0.lock() {
+                current_mode = st.view_mode.clone();
+                st.auto_hide_over_apps = saved.settings.auto_hide_widget_over_apps;
+                st.close_behavior = saved.settings.close_behavior.clone();
+                st.always_on_top = saved.settings.always_on_top;
+                st.widget_snap_corner = saved.settings.widget_snap_corner.clone();
+                st.shortcut_toggle = saved.settings.shortcut_toggle_widget.clone();
+                st.shortcut_switch = saved.settings.shortcut_switch_mode.clone();
+                st.shortcut_capture = saved.settings.shortcut_quick_capture.clone();
+            }
+        }
+        if current_mode == "widget" {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_always_on_top(saved.settings.always_on_top);
+                position_widget_window(&win, &saved.settings);
+            }
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = app;
+    Ok(())
+}
+
+#[tauri::command]
+fn update_global_shortcuts(
+    app: AppHandle,
+    toggle_widget: String,
+    switch_mode: String,
+    quick_capture: String,
+) -> Result<bool, String> {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_global_shortcut::GlobalShortcutExt;
+        let _ = app.global_shortcut().unregister_all();
+
+        let t = if toggle_widget.trim().is_empty() {
+            default_shortcut_toggle()
+        } else {
+            toggle_widget.trim().to_string()
+        };
+        let s = if switch_mode.trim().is_empty() {
+            default_shortcut_switch()
+        } else {
+            switch_mode.trim().to_string()
+        };
+        let c = if quick_capture.trim().is_empty() {
+            default_shortcut_capture()
+        } else {
+            quick_capture.trim().to_string()
+        };
+
+        if let Some(shared) = app.try_state::<SharedRuntimeState>() {
+            if let Ok(mut st) = shared.0.lock() {
+                st.shortcut_toggle = t.clone();
+                st.shortcut_switch = s.clone();
+                st.shortcut_capture = c.clone();
+            }
+        }
+
+        let r1 = app.global_shortcut().register(t.as_str());
+        if s != t {
+            let _ = app.global_shortcut().register(s.as_str());
+        }
+        if c != t && c != s {
+            let _ = app.global_shortcut().register(c.as_str());
+        }
+        return Ok(r1.is_ok());
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, toggle_widget, switch_mode, quick_capture);
+        Ok(false)
+    }
+}
+
+#[tauri::command]
 fn hide_to_tray(app: AppHandle) -> Result<(), String> {
     #[cfg(desktop)]
     {
+        if let Some(shared) = app.try_state::<SharedRuntimeState>() {
+            if let Ok(mut st) = shared.0.lock() {
+                st.manual_hidden = true;
+                st.peek_over_app = false;
+            }
+        }
         if let Some(win) = app.get_webview_window("main") {
             let _ = win.hide();
         }
@@ -598,97 +1328,454 @@ fn request_android_alarm_permission() -> bool {
     true
 }
 
+#[cfg(target_os = "windows")]
+mod win_focus {
+    use std::ffi::c_void;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> *mut c_void;
+        fn GetClassNameW(hwnd: *mut c_void, lp_class_name: *mut u16, n_max_count: i32) -> i32;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
+        fn ShowWindow(hwnd: *mut c_void, n_cmd_show: i32) -> i32;
+    }
+
+    pub enum ForegroundState {
+        Desktop,
+        OwnApp,
+        Taskbar,
+        OtherApp,
+    }
+
+    pub fn classify_foreground() -> ForegroundState {
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_null() {
+                return ForegroundState::Desktop;
+            }
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == std::process::id() {
+                return ForegroundState::OwnApp;
+            }
+            let mut buf = [0u16; 128];
+            let len = GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len > 0 {
+                let class_name = String::from_utf16_lossy(&buf[..len as usize]);
+                if class_name == "Progman" || class_name == "WorkerW" {
+                    return ForegroundState::Desktop;
+                }
+                if class_name == "Shell_TrayWnd" || class_name == "NotifyIconOverflowWindow" {
+                    return ForegroundState::Taskbar;
+                }
+            }
+            ForegroundState::OtherApp
+        }
+    }
+
+    pub fn show_window_no_activate(win: &tauri::WebviewWindow) {
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                // SW_SHOWNOACTIVATE (4): shows widget on desktop without stealing keyboard focus
+                ShowWindow(hwnd.0 as *mut c_void, 4);
+            }
+        } else {
+            let _ = win.show();
+        }
+    }
+}
+
+#[cfg(desktop)]
+fn handle_shortcut_action(app: &AppHandle, action: &str, shared: &Arc<Mutex<RuntimeState>>) {
+    match action {
+        "toggle" => {
+            let (mode, was_visible) = {
+                let st = shared.lock().map(|g| g.view_mode.clone()).unwrap_or_else(|_| "widget".to_string());
+                let vis = app
+                    .get_webview_window("main")
+                    .and_then(|w| w.is_visible().ok())
+                    .unwrap_or(false);
+                (st, vis)
+            };
+
+            if mode == "widget" {
+                if was_visible {
+                    if let Ok(mut st) = shared.lock() {
+                        st.manual_hidden = true;
+                        st.peek_over_app = false;
+                    }
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.hide();
+                    }
+                } else {
+                    #[cfg(target_os = "windows")]
+                    let on_other_app = matches!(
+                        win_focus::classify_foreground(),
+                        win_focus::ForegroundState::OtherApp | win_focus::ForegroundState::Taskbar
+                    );
+                    #[cfg(not(target_os = "windows"))]
+                    let on_other_app = false;
+
+                    if let Ok(mut st) = shared.lock() {
+                        st.manual_hidden = false;
+                        st.peek_over_app = on_other_app;
+                        st.peek_grace_until = Some(Instant::now() + Duration::from_millis(950));
+                    }
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.set_always_on_top(true);
+                        let _ = win.show();
+                        let _ = win.set_focus();
+                    }
+                }
+            } else if was_visible {
+                apply_window_mode_internal(app, "widget", true);
+            } else {
+                #[cfg(target_os = "windows")]
+                let on_other_app = matches!(
+                    win_focus::classify_foreground(),
+                    win_focus::ForegroundState::OtherApp | win_focus::ForegroundState::Taskbar
+                );
+                #[cfg(not(target_os = "windows"))]
+                let on_other_app = false;
+
+                apply_window_mode_internal(app, "widget", true);
+                if on_other_app {
+                    if let Ok(mut st) = shared.lock() {
+                        st.peek_over_app = true;
+                        st.peek_grace_until = Some(Instant::now() + Duration::from_millis(950));
+                    }
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.set_always_on_top(true);
+                    }
+                }
+            }
+        }
+        "switch" => {
+            let mode = shared.lock().map(|g| g.view_mode.clone()).unwrap_or_else(|_| "widget".to_string());
+            let next = if mode == "widget" { "app" } else { "widget" };
+            apply_window_mode_internal(app, next, true);
+        }
+        "capture" => {
+            let mode = shared.lock().map(|g| g.view_mode.clone()).unwrap_or_else(|_| "widget".to_string());
+            if mode == "widget" {
+                #[cfg(target_os = "windows")]
+                let on_other_app = matches!(
+                    win_focus::classify_foreground(),
+                    win_focus::ForegroundState::OtherApp | win_focus::ForegroundState::Taskbar
+                );
+                #[cfg(not(target_os = "windows"))]
+                let on_other_app = false;
+
+                if let Ok(mut st) = shared.lock() {
+                    st.manual_hidden = false;
+                    st.peek_over_app = on_other_app;
+                    st.peek_grace_until = Some(Instant::now() + Duration::from_millis(1200));
+                }
+            }
+            if let Some(win) = app.get_webview_window("main") {
+                if mode == "widget" {
+                    let _ = win.set_always_on_top(true);
+                }
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+                let _ = win.emit("deck:quick-capture", ());
+            }
+        }
+        _ => {}
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
+    let launch_mode = detect_launch_mode();
+
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init());
 
     #[cfg(desktop)]
-    let builder = builder
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        if let Some(win) = app.get_webview_window("main") {
-                            if win.is_visible().unwrap_or(false) {
-                                let _ = win.hide();
-                            } else {
-                                let _ = win.show();
-                                let _ = win.set_focus();
+    {
+        let open_app_flag = env::args().any(|a| a == "--open-app");
+        let shared_state = Arc::new(Mutex::new(RuntimeState {
+            open_app_arg: open_app_flag,
+            ..RuntimeState::default()
+        }));
+
+        builder = builder.manage(SharedRuntimeState(shared_state.clone()));
+
+        if launch_mode != "install" && launch_mode != "uninstall" {
+            builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+                // Another shortcut/process launch focuses the existing Windows App cleanly
+                apply_window_mode_internal(app, "app", true);
+            }));
+        }
+
+        let handler_state = shared_state.clone();
+        builder = builder
+            .plugin(
+                tauri_plugin_global_shortcut::Builder::new()
+                    .with_handler(move |app, shortcut, event| {
+                        if event.state() != tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                            return;
+                        }
+                        use std::str::FromStr;
+                        use tauri_plugin_global_shortcut::Shortcut;
+
+                        let (t_str, s_str, c_str) = match handler_state.lock() {
+                            Ok(st) => (
+                                st.shortcut_toggle.clone(),
+                                st.shortcut_switch.clone(),
+                                st.shortcut_capture.clone(),
+                            ),
+                            Err(_) => return,
+                        };
+
+                        if Shortcut::from_str(&t_str).ok().as_ref() == Some(shortcut) {
+                            handle_shortcut_action(app, "toggle", &handler_state);
+                        } else if Shortcut::from_str(&s_str).ok().as_ref() == Some(shortcut) {
+                            handle_shortcut_action(app, "switch", &handler_state);
+                        } else if Shortcut::from_str(&c_str).ok().as_ref() == Some(shortcut) {
+                            handle_shortcut_action(app, "capture", &handler_state);
+                        }
+                    })
+                    .build(),
+            )
+            .on_window_event(|win, event| {
+                if win.label() != "main" {
+                    return;
+                }
+                match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        let mode = detect_launch_mode();
+                        if mode == "install" || mode == "uninstall" {
+                            return;
+                        }
+                        api.prevent_close();
+                        let app = win.app_handle();
+                        let close_behavior = app
+                            .try_state::<SharedRuntimeState>()
+                            .and_then(|s| s.0.lock().ok().map(|st| st.close_behavior.clone()))
+                            .unwrap_or_else(|| "tray".to_string());
+                        if close_behavior == "widget" {
+                            apply_window_mode_internal(app, "widget", false);
+                        } else {
+                            let _ = hide_to_tray(app.clone());
+                        }
+                    }
+                    WindowEvent::Moved(pos) => {
+                        let app = win.app_handle();
+                        let is_widget = app
+                            .try_state::<SharedRuntimeState>()
+                            .and_then(|s| s.0.lock().ok().map(|st| st.view_mode == "widget"))
+                            .unwrap_or(false);
+                        if is_widget {
+                            if let Ok(scale) = win.scale_factor() {
+                                let lx = (pos.x as f64 / scale).round();
+                                let ly = (pos.y as f64 / scale).round();
+                                if lx > -2000.0 && ly > -2000.0 {
+                                    if let Ok(mut data) = load_or_migrate_deck_data(app) {
+                                        if data.settings.widget_snap_corner == "remember" {
+                                            data.settings.widget_x = Some(lx);
+                                            data.settings.widget_y = Some(ly);
+                                            let _ = persist_deck_to_disk(app, &data);
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                })
-                .build(),
-        )
-        .setup(|app| {
-            let mode = detect_launch_mode();
-
-            if mode == "install" || mode == "uninstall" {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.set_size(LogicalSize::new(540.0, 410.0));
-                    let _ = win.set_resizable(false);
-                    let _ = win.set_skip_taskbar(false);
-                    let _ = win.center();
-                }
-                return Ok(());
-            }
-
-            use tauri_plugin_global_shortcut::GlobalShortcutExt;
-            let _ = app.global_shortcut().register("CommandOrControl+Shift+D");
-
-            let open_app = MenuItem::with_id(app, "open_app", "Open Windows App", true, None::<&str>)?;
-            let open_widget = MenuItem::with_id(app, "open_widget", "Compact Desktop Widget", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit D-Deck", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_app, &open_widget, &quit_item])?;
-
-            let tray_builder = TrayIconBuilder::new()
-                .menu(&menu)
-                .tooltip("D-Deck")
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open_app" => {
-                        let _ = set_window_mode(app.clone(), "app".to_string());
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.show();
-                            let _ = win.set_focus();
-                        }
-                    }
-                    "open_widget" => {
-                        let _ = set_window_mode(app.clone(), "widget".to_string());
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.show();
-                            let _ = win.set_focus();
-                        }
-                    }
-                    "quit" => {
-                        app.exit(0);
-                    }
                     _ => {}
-                });
+                }
+            })
+            .setup(move |app| {
+                let mode = detect_launch_mode();
 
-            if let Some(icon) = app.default_window_icon() {
-                let _ = tray_builder.icon(icon.clone()).build(app)?;
-            } else {
-                let _ = tray_builder.build(app)?;
-            }
+                if mode == "install" || mode == "uninstall" {
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.set_size(LogicalSize::new(540.0, 410.0));
+                        let _ = win.set_resizable(false);
+                        let _ = win.set_skip_taskbar(false);
+                        let _ = win.center();
+                    }
+                    return Ok(());
+                }
 
-            Ok(())
-        });
+                let loaded = load_or_migrate_deck_data(app.handle()).unwrap_or_default();
+                if let Ok(mut st) = shared_state.lock() {
+                    st.auto_hide_over_apps = loaded.settings.auto_hide_widget_over_apps;
+                    st.close_behavior = loaded.settings.close_behavior.clone();
+                    st.always_on_top = loaded.settings.always_on_top;
+                    st.widget_snap_corner = loaded.settings.widget_snap_corner.clone();
+                    st.shortcut_toggle = loaded.settings.shortcut_toggle_widget.clone();
+                    st.shortcut_switch = loaded.settings.shortcut_switch_mode.clone();
+                    st.shortcut_capture = loaded.settings.shortcut_quick_capture.clone();
+                }
+
+                use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                let t = loaded.settings.shortcut_toggle_widget.clone();
+                let s = loaded.settings.shortcut_switch_mode.clone();
+                let c = loaded.settings.shortcut_quick_capture.clone();
+                let _ = app.global_shortcut().register(t.as_str());
+                if s != t {
+                    let _ = app.global_shortcut().register(s.as_str());
+                }
+                if c != t && c != s {
+                    let _ = app.global_shortcut().register(c.as_str());
+                }
+
+                let open_app = MenuItem::with_id(app, "open_app", "Open Windows App", true, None::<&str>)?;
+                let open_widget = MenuItem::with_id(app, "open_widget", "Compact Desktop Widget", true, None::<&str>)?;
+                let quit_item = MenuItem::with_id(app, "quit", "Quit D-Deck", true, None::<&str>)?;
+                let menu = Menu::with_items(app, &[&open_app, &open_widget, &quit_item])?;
+
+                let tray_builder = TrayIconBuilder::new()
+                    .menu(&menu)
+                    .tooltip("D-Deck")
+                    .show_menu_on_left_click(false)
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = event
+                        {
+                            apply_window_mode_internal(tray.app_handle(), "app", true);
+                        }
+                    })
+                    .on_menu_event(|app, event| match event.id.as_ref() {
+                        "open_app" => {
+                            apply_window_mode_internal(app, "app", true);
+                        }
+                        "open_widget" => {
+                            apply_window_mode_internal(app, "widget", true);
+                        }
+                        "quit" => {
+                            app.exit(0);
+                        }
+                        _ => {}
+                    });
+
+                if let Some(icon) = app.default_window_icon() {
+                    let _ = tray_builder.icon(icon.clone()).build(app)?;
+                } else {
+                    let _ = tray_builder.build(app)?;
+                }
+
+                // Apply initial window state according to CLI flag or user Start Mode preference
+                let open_app_arg = shared_state.lock().map(|g| g.open_app_arg).unwrap_or(false);
+                if mode == "updated" || open_app_arg || loaded.settings.start_mode == "app" {
+                    apply_window_mode_internal(app.handle(), "app", true);
+                } else if loaded.settings.start_mode == "tray" {
+                    if let Ok(mut st) = shared_state.lock() {
+                        st.view_mode = "widget".to_string();
+                        st.manual_hidden = true;
+                    }
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.set_skip_taskbar(true);
+                        let _ = win.hide();
+                    }
+                } else {
+                    apply_window_mode_internal(app.handle(), "widget", false);
+                }
+
+                // Auto-hide compact widget over active apps (Chrome / VS Code / YouTube) & auto-show on Desktop
+                #[cfg(target_os = "windows")]
+                {
+                    let app_handle = app.handle().clone();
+                    let monitor_state = shared_state.clone();
+                    std::thread::spawn(move || loop {
+                        std::thread::sleep(Duration::from_millis(260));
+
+                        let snapshot = match monitor_state.lock() {
+                            Ok(st) => st.clone(),
+                            Err(_) => continue,
+                        };
+
+                        if snapshot.view_mode != "widget" || !snapshot.auto_hide_over_apps {
+                            continue;
+                        }
+
+                        if let Some(until) = snapshot.suppress_auto_hide_until {
+                            if Instant::now() < until {
+                                continue;
+                            }
+                        }
+
+                        let Some(win) = app_handle.get_webview_window("main") else {
+                            continue;
+                        };
+                        let is_visible = win.is_visible().unwrap_or(false);
+
+                        match win_focus::classify_foreground() {
+                            win_focus::ForegroundState::Desktop => {
+                                if snapshot.peek_over_app {
+                                    if let Ok(mut st) = monitor_state.lock() {
+                                        st.peek_over_app = false;
+                                        st.peek_grace_until = None;
+                                    }
+                                    let _ = win.set_always_on_top(snapshot.always_on_top);
+                                }
+                                if !snapshot.manual_hidden && !is_visible {
+                                    let _ = win.set_always_on_top(snapshot.always_on_top);
+                                    win_focus::show_window_no_activate(&win);
+                                }
+                            }
+                            win_focus::ForegroundState::OwnApp => {
+                                // User is actively interacting with D-Deck widget; once focus moves back, grace clears
+                                if snapshot.peek_over_app {
+                                    if let Ok(mut st) = monitor_state.lock() {
+                                        st.peek_grace_until = None;
+                                    }
+                                }
+                            }
+                            win_focus::ForegroundState::Taskbar => {
+                                // Keep current state steady when clicking taskbar
+                            }
+                            win_focus::ForegroundState::OtherApp => {
+                                if snapshot.peek_over_app {
+                                    if let Some(grace) = snapshot.peek_grace_until {
+                                        if Instant::now() < grace {
+                                            continue;
+                                        }
+                                    }
+                                    if let Ok(mut st) = monitor_state.lock() {
+                                        st.peek_over_app = false;
+                                        st.peek_grace_until = None;
+                                    }
+                                    let _ = win.set_always_on_top(snapshot.always_on_top);
+                                    let _ = win.hide();
+                                } else if is_visible {
+                                    let _ = win.hide();
+                                }
+                            }
+                        }
+                    });
+                }
+
+                Ok(())
+            });
+    }
 
     builder
         .invoke_handler(tauri::generate_handler![
             get_launch_mode,
             get_deck_data,
             save_deck_data,
+            import_legacy_v2_data,
+            get_data_storage_info,
+            save_custom_sound,
+            read_custom_sound_data,
             run_custom_install,
             launch_installed_app,
             run_custom_uninstall,
             start_in_app_update,
             apply_update_and_restart,
             set_window_mode,
+            sync_runtime_settings,
+            update_global_shortcuts,
             hide_to_tray,
             set_startup_on_boot,
             pin_android_widget,

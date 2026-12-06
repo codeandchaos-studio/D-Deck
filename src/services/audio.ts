@@ -1,10 +1,14 @@
 import type { ReminderSoundPreset } from '../types';
+import { readCustomSoundData } from './platform';
 
 class SoundEffects {
   private ctx: AudioContext | null = null;
   private enabled: boolean = true;
+  private volume: number = 0.9;
   private customSoundPath: string | null = null;
   private preset: ReminderSoundPreset = 'fluent';
+  private cachedSoundPath: string | null = null;
+  private cachedSoundDataUrl: string | null = null;
 
   private initCtx() {
     if (!this.ctx && typeof window !== 'undefined') {
@@ -22,12 +26,22 @@ class SoundEffects {
     this.enabled = flag;
   }
 
+  public setVolume(volPercent: number) {
+    const clamped = Math.max(0, Math.min(100, Number.isFinite(volPercent) ? volPercent : 90));
+    this.volume = clamped / 100;
+  }
+
   public setPreset(preset: ReminderSoundPreset) {
     this.preset = preset;
   }
 
   public setCustomSoundPath(path?: string | null) {
-    this.customSoundPath = path || null;
+    const next = path || null;
+    if (next !== this.customSoundPath) {
+      this.cachedSoundPath = null;
+      this.cachedSoundDataUrl = null;
+    }
+    this.customSoundPath = next;
   }
 
   public playClick() {
@@ -104,7 +118,7 @@ class SoundEffects {
         const gain = this.ctx.createGain();
         osc.type = t.type;
         osc.frequency.setValueAtTime(t.freq, now + t.start);
-        gain.gain.setValueAtTime(t.gain, now + t.start);
+        gain.gain.setValueAtTime(Math.max(0.005, t.gain * this.volume), now + t.start);
         gain.gain.exponentialRampToValueAtTime(0.001, now + t.start + t.dur);
         osc.connect(gain);
         gain.connect(this.ctx.destination);
@@ -114,21 +128,35 @@ class SoundEffects {
     } catch {}
   }
 
-  public playReminderChime(overridePath?: string, presetOverride?: ReminderSoundPreset) {
+  public async playReminderChime(overridePath?: string, presetOverride?: ReminderSoundPreset) {
     if (!this.enabled) return;
     const activePreset = presetOverride || this.preset;
     const soundFile = overridePath || this.customSoundPath;
 
     if (activePreset === 'custom' && soundFile) {
       try {
-        const safeUrl = soundFile.startsWith('http') || soundFile.startsWith('asset:')
-          ? soundFile
-          : `file:///${soundFile.replace(/\\/g, '/')}`;
-        const audio = new Audio(safeUrl);
-        audio.volume = 0.9;
-        const promise = audio.play();
-        if (promise !== undefined) {
-          promise.catch(() => this.playPresetChime('fluent'));
+        let playUrl: string | null = null;
+        if (
+          soundFile.startsWith('http') ||
+          soundFile.startsWith('data:') ||
+          soundFile.startsWith('blob:')
+        ) {
+          playUrl = soundFile;
+        } else if (this.cachedSoundPath === soundFile && this.cachedSoundDataUrl) {
+          playUrl = this.cachedSoundDataUrl;
+        } else {
+          const dataUrl = await readCustomSoundData(soundFile);
+          if (dataUrl) {
+            this.cachedSoundPath = soundFile;
+            this.cachedSoundDataUrl = dataUrl;
+            playUrl = dataUrl;
+          }
+        }
+
+        if (playUrl) {
+          const audio = new Audio(playUrl);
+          audio.volume = this.volume;
+          await audio.play();
           return;
         }
       } catch {

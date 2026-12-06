@@ -20,6 +20,10 @@ export type ViewMode = 'widget' | 'app';
 
 export type LaunchMode = 'app' | 'install' | 'uninstall' | 'updated';
 
+export type StartMode = 'widget' | 'app' | 'tray';
+export type CloseBehavior = 'tray' | 'widget';
+export type WidgetSnapCorner = 'top-right' | 'bottom-right' | 'top-left' | 'remember';
+
 export interface UpdateProgress {
   percent: number;
   downloadedMb: string;
@@ -58,14 +62,34 @@ export interface AppSettings {
   notificationTheme: NotificationTheme;
   notificationSound: ReminderSoundPreset;
   customSoundPath?: string;
+  customSoundName?: string;
   notificationsEnabled: boolean;
   soundEnabled: boolean;
+  soundVolume: number;
+  snoozeMinutes: number;
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
   alwaysOnTop: boolean;
   startupOnBoot: boolean;
   widgetCollapsed: boolean;
+  startMode: StartMode;
+  closeBehavior: CloseBehavior;
+  autoHideWidgetOverApps: boolean;
+  widgetOpacity: number;
+  widgetSnapCorner: WidgetSnapCorner;
+  widgetX?: number;
+  widgetY?: number;
+  defaultStartupList: string;
+  shortcutToggleWidget: string;
+  shortcutSwitchMode: string;
+  shortcutQuickCapture: string;
+  autoBackupOnUpdate: boolean;
+  syncFolderPath?: string;
 }
 
 export interface DeckData {
+  schemaVersion?: number;
   lists: TaskList[];
   tasks: TaskItem[];
   settings: AppSettings;

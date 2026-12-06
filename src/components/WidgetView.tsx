@@ -1,4 +1,4 @@
-import React, { useState, useRef, useLayoutEffect } from 'react';
+import React, { useState, useRef, useLayoutEffect, useEffect } from 'react';
 import {
   Check,
   ChevronDown,
@@ -20,6 +20,7 @@ import { sfx } from '../services/audio';
 
 interface WidgetViewProps {
   data: DeckData;
+  quickCaptureTrigger?: number;
   onAddTask: (listId: string, title: string) => void;
   onToggleTask: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
@@ -34,6 +35,7 @@ const ITEMS_PER_PAGE = 3;
 
 export const WidgetView: React.FC<WidgetViewProps> = ({
   data,
+  quickCaptureTrigger = 0,
   onAddTask,
   onToggleTask,
   onDeleteTask,
@@ -42,15 +44,32 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
   onToggleCollapsed,
   onCloseToTray,
 }) => {
-  const [selectedListId, setSelectedListId] = useState<string>(data.lists[0]?.id || 'inbox');
+  const initialList =
+    data.lists.some((l) => l.id === data.settings.defaultStartupList)
+      ? data.settings.defaultStartupList
+      : data.lists[0]?.id || 'inbox';
+  const [selectedListId, setSelectedListId] = useState<string>(initialList);
   const [quickInput, setQuickInput] = useState('');
   const [page, setPage] = useState(0);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const quickInputRef = useRef<HTMLInputElement>(null);
   const lastHeightRef = useRef<number>(0);
 
   const theme = THEMES[data.settings.theme] || THEMES.obsidian;
   const collapsed = data.settings.widgetCollapsed;
+  const widgetOpacity = Math.max(65, Math.min(100, data.settings.widgetOpacity ?? 100)) / 100;
+
+  useEffect(() => {
+    if (quickCaptureTrigger > 0) {
+      if (collapsed) {
+        onToggleCollapsed();
+      }
+      setTimeout(() => {
+        quickInputRef.current?.focus();
+      }, 60);
+    }
+  }, [quickCaptureTrigger]);
 
   // Resolve current slice — strict max 3 visible items so desktop stays compact
   const filteredTasks: TaskItem[] =
@@ -101,6 +120,7 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
         border: `1px solid ${theme.border}`,
         backdropFilter: `blur(${theme.blurPx}px) saturate(140%)`,
         boxShadow: '0 18px 42px rgba(0,0,0,0.45)',
+        opacity: widgetOpacity,
       }}
     >
       <ThreeAmbientCanvas
@@ -195,6 +215,7 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
           {/* 1-Line Quick Add */}
           <form onSubmit={handleQuickSubmit}>
             <input
+              ref={quickInputRef}
               type="text"
               value={quickInput}
               onChange={(e) => setQuickInput(e.target.value)}

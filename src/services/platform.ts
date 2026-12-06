@@ -218,17 +218,100 @@ export async function pinAndroidWidgetToHome(): Promise<boolean> {
   }
 }
 
-export async function pickCustomSoundFile(): Promise<string | null> {
+export interface CustomSoundChoice {
+  path: string;
+  name: string;
+}
+
+export interface DataStorageInfo {
+  dataFilePath: string;
+  legacyFound: boolean;
+  backupCount: number;
+}
+
+export async function pickCustomSoundFile(): Promise<CustomSoundChoice | null> {
   if (!isTauriRuntime() || isAndroidDevice()) return null;
   try {
     const selected = await openDialog({
       multiple: false,
-      filters: [{ name: 'Audio Files', extensions: ['mp3', 'wav', 'ogg', 'm4a'] }],
+      filters: [{ name: 'Audio Files', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac'] }],
     });
-    return typeof selected === 'string' ? selected : null;
+    if (typeof selected !== 'string' || !selected) return null;
+    try {
+      const saved = await invoke<CustomSoundChoice>('save_custom_sound', { sourcePath: selected });
+      return saved;
+    } catch {
+      const name = selected.split(/[\\/]/).pop() || 'Custom Audio';
+      return { path: selected, name };
+    }
   } catch {
     return null;
   }
+}
+
+export async function readCustomSoundData(path: string): Promise<string | null> {
+  if (!isTauriRuntime() || isAndroidDevice() || !path) return null;
+  try {
+    return await invoke<string>('read_custom_sound_data', { path });
+  } catch {
+    return null;
+  }
+}
+
+export async function pickSyncFolder(): Promise<string | null> {
+  if (!isTauriRuntime() || isAndroidDevice()) return null;
+  try {
+    const selected = await openDialog({
+      directory: true,
+      multiple: false,
+      title: 'Choose D-Deck Backup / Sync Folder',
+    });
+    return typeof selected === 'string' && selected ? selected : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function importLegacyV2Data(): Promise<DeckData | null> {
+  if (!isTauriRuntime() || isAndroidDevice()) return null;
+  try {
+    return await invoke<DeckData | null>('import_legacy_v2_data');
+  } catch {
+    return null;
+  }
+}
+
+export async function getDataStorageInfo(): Promise<DataStorageInfo | null> {
+  if (!isTauriRuntime() || isAndroidDevice()) return null;
+  try {
+    return await invoke<DataStorageInfo>('get_data_storage_info');
+  } catch {
+    return null;
+  }
+}
+
+export async function updateGlobalShortcuts(
+  toggleWidget: string,
+  switchMode: string,
+  quickCapture: string
+): Promise<boolean> {
+  if (!isTauriRuntime() || isAndroidDevice()) return false;
+  try {
+    return await invoke<boolean>('update_global_shortcuts', {
+      toggleWidget,
+      switchMode,
+      quickCapture,
+    });
+  } catch {
+    return false;
+  }
+}
+
+export async function applyWindowBehaviorSettings(): Promise<void> {
+  if (!isTauriRuntime() || isAndroidDevice()) return;
+  try {
+    await invoke('sync_runtime_settings');
+  } catch {}
 }
 
 export async function openExternalUrl(url: string): Promise<void> {
@@ -247,6 +330,15 @@ export async function listenNativeModeSwitch(cb: (mode: ViewMode) => void): Prom
     return await listen<ViewMode>('deck:mode-changed', (ev) => {
       if (ev.payload) cb(ev.payload);
     });
+  } catch {
+    return () => {};
+  }
+}
+
+export async function listenQuickCapture(cb: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  try {
+    return await listen('deck:quick-capture', () => cb());
   } catch {
     return () => {};
   }

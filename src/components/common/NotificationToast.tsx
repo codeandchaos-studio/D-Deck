@@ -7,6 +7,7 @@ interface NotificationToastProps {
   toast: ActiveToastReminder | null;
   notificationTheme: NotificationTheme;
   activeTheme: ThemeSpec;
+  snoozeMinutes?: number;
   onComplete: (taskId: string) => void;
   onSnooze: (taskId: string, minutes: number) => void;
   onDismiss: () => void;
@@ -16,6 +17,7 @@ export const NotificationToast: React.FC<NotificationToastProps> = ({
   toast,
   notificationTheme,
   activeTheme,
+  snoozeMinutes = 10,
   onComplete,
   onSnooze,
   onDismiss,
@@ -103,11 +105,11 @@ export const NotificationToast: React.FC<NotificationToastProps> = ({
               <span>Done</span>
             </button>
             <button
-              onClick={() => onSnooze(toast.taskId, 10)}
+              onClick={() => onSnooze(toast.taskId, snoozeMinutes)}
               className="py-1.5 px-2.5 rounded-lg flex items-center gap-1 border border-current/20 opacity-85 hover:opacity-100"
             >
               <Clock className="w-3 h-3" />
-              <span>+10m</span>
+              <span>+{snoozeMinutes}m</span>
             </button>
           </div>
         )}

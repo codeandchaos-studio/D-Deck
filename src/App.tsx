@@ -12,15 +12,18 @@ import type {
 import { THEMES } from './themes';
 import { loadDeckData, saveDeckData } from './services/storage';
 import {
+  applyWindowBehaviorSettings,
   closeOrHideNativeWindow,
   getLaunchMode,
   isAndroidDevice,
   listenNativeModeSwitch,
+  listenQuickCapture,
   minimizeNativeWindow,
   sendNativeNotification,
   setNativeAlwaysOnTop,
   setNativeWindowMode,
   setStartupOnBoot,
+  updateGlobalShortcuts,
 } from './services/platform';
 import { APP_VERSION, checkUpdates } from './services/updater';
 import { sfx } from './services/audio';
@@ -40,9 +43,11 @@ export const App: React.FC = () => {
   const [autoUpdateInfo, setAutoUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isAutoUpdateOpen, setIsAutoUpdateOpen] = useState(false);
   const [showThankYouBanner, setShowThankYouBanner] = useState(false);
+  const [quickCaptureTrigger, setQuickCaptureTrigger] = useState(0);
 
   useEffect(() => {
     let unsub: (() => void) | undefined;
+    let unsubCapture: (() => void) | undefined;
     let updateTimer: ReturnType<typeof setTimeout> | undefined;
 
     async function init() {
@@ -61,11 +66,23 @@ export const App: React.FC = () => {
       const loaded = await loadDeckData();
       setData(loaded);
       sfx.setEnabled(loaded.settings.soundEnabled);
+      sfx.setVolume(loaded.settings.soundVolume ?? 90);
       sfx.setPreset(loaded.settings.notificationSound);
       sfx.setCustomSoundPath(loaded.settings.customSoundPath);
 
+      if (!isAndroidDevice()) {
+        if (mode === 'updated' || loaded.settings.startMode === 'app') {
+          setViewMode('app');
+        } else {
+          setViewMode('widget');
+        }
+      }
+
       unsub = await listenNativeModeSwitch((m) => {
         setViewMode(m);
+      });
+      unsubCapture = await listenQuickCapture(() => {
+        setQuickCaptureTrigger((n) => n + 1);
       });
 
       // Automatic background update check 7 seconds after startup (Windows & Android)
@@ -87,6 +104,7 @@ export const App: React.FC = () => {
 
     return () => {
       if (unsub) unsub();
+      if (unsubCapture) unsubCapture();
       if (updateTimer) clearTimeout(updateTimer);
     };
   }, []);
@@ -94,6 +112,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!data) return;
     sfx.setEnabled(data.settings.soundEnabled);
+    sfx.setVolume(data.settings.soundVolume ?? 90);
     sfx.setPreset(data.settings.notificationSound);
     sfx.setCustomSoundPath(data.settings.customSoundPath);
   }, [data?.settings]);
@@ -102,8 +121,25 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!data || !data.settings.notificationsEnabled) return;
 
-    const timer = setInterval(() => {
+    const isQuietNow = (): boolean => {
+      if (!data.settings.quietHoursEnabled) return false;
+      const [sh, sm] = (data.settings.quietHoursStart || '22:30').split(':').map(Number);
+      const [eh, em] = (data.settings.quietHoursEnd || '07:30').split(':').map(Number);
+      if ([sh, sm, eh, em].some((n) => isNaN(n))) return false;
       const now = new Date();
+      const curMin = now.getHours() * 60 + now.getMinutes();
+      const startMin = sh * 60 + sm;
+      const endMin = eh * 60 + em;
+      if (startMin <= endMin) {
+        return curMin >= startMin && curMin < endMin;
+      }
+      return curMin >= startMin || curMin < endMin;
+    };
+
+    const timer = setInterval(() => {
+      if (isQuietNow()) return;
+      const now = new Date();
+      const snoozeMin = data.settings.snoozeMinutes || 10;
       let mutated = false;
 
       const updatedTasks = data.tasks.map((task) => {
@@ -162,7 +198,7 @@ export const App: React.FC = () => {
               id: `${task.id}-od-${overdueMin}`,
               taskId: task.id,
               title: task.title,
-              subtitle: `${overdueMin}m overdue — tap Done or +10m Snooze`,
+              subtitle: `${overdueMin}m overdue — tap Done or +${snoozeMin}m Snooze`,
               stage: 'overdue',
             });
             return { ...task, reminderStages: stages };
@@ -303,10 +339,30 @@ export const App: React.FC = () => {
     if (partial.startupOnBoot !== undefined) {
       setStartupOnBoot(partial.startupOnBoot);
     }
+    const mergedSettings = { ...data.settings, ...partial };
     commitData({
       ...data,
-      settings: { ...data.settings, ...partial },
+      settings: mergedSettings,
     });
+    if (
+      partial.shortcutToggleWidget !== undefined ||
+      partial.shortcutSwitchMode !== undefined ||
+      partial.shortcutQuickCapture !== undefined
+    ) {
+      updateGlobalShortcuts(
+        mergedSettings.shortcutToggleWidget,
+        mergedSettings.shortcutSwitchMode,
+        mergedSettings.shortcutQuickCapture
+      );
+    }
+    if (
+      partial.autoHideWidgetOverApps !== undefined ||
+      partial.closeBehavior !== undefined ||
+      partial.widgetSnapCorner !== undefined ||
+      partial.alwaysOnTop !== undefined
+    ) {
+      setTimeout(() => applyWindowBehaviorSettings(), 50);
+    }
   };
 
   const handleSwitchMode = (mode: ViewMode) => {
@@ -331,6 +387,7 @@ export const App: React.FC = () => {
       {viewMode === 'widget' && !isAndroidDevice() ? (
         <WidgetView
           data={data}
+          quickCaptureTrigger={quickCaptureTrigger}
           onAddTask={(listId, title) => handleAddTask(listId, title)}
           onToggleTask={handleToggleTask}
           onDeleteTask={handleDeleteTask}
@@ -347,6 +404,7 @@ export const App: React.FC = () => {
       ) : (
         <AppView
           data={data}
+          quickCaptureTrigger={quickCaptureTrigger}
           onAddList={handleAddList}
           onDeleteList={handleDeleteList}
           onAddTask={handleAddTask}
@@ -354,6 +412,7 @@ export const App: React.FC = () => {
           onToggleTask={handleToggleTask}
           onDeleteTask={handleDeleteTask}
           onUpdateSettings={handleUpdateSettings}
+          onReplaceData={(nextData) => commitData(nextData)}
           onSwitchToWidget={() => handleSwitchMode('widget')}
           onMinimize={minimizeNativeWindow}
           onCloseToTray={closeOrHideNativeWindow}
@@ -365,6 +424,7 @@ export const App: React.FC = () => {
         toast={activeToast}
         notificationTheme={data.settings.notificationTheme}
         activeTheme={activeTheme}
+        snoozeMinutes={data.settings.snoozeMinutes || 10}
         onComplete={handleToggleTask}
         onSnooze={handleSnoozeTask}
         onDismiss={() => setActiveToast(null)}

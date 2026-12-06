@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Check,
@@ -7,46 +7,60 @@ import {
   ExternalLink,
   FolderOpen,
   Globe,
+  History,
   Info,
+  Keyboard,
   Minimize2,
   Minus,
+  Monitor,
   Pencil,
   Plus,
   RotateCcw,
   Search,
   Settings,
+  ShieldCheck,
+  Sliders,
   Smartphone,
   Sparkles,
   Trash2,
+  Upload,
   Volume2,
   X,
 } from 'lucide-react';
 import type {
   AppSettings,
+  CloseBehavior,
   DeckData,
   NotificationTheme,
   ReminderSoundPreset,
+  StartMode,
   TaskItem,
   ThemeKey,
   UpdateInfo,
+  WidgetSnapCorner,
 } from '../types';
 import { THEMES, THEME_LIST } from '../themes';
 import { DDeckLogo } from './common/DDeckLogo';
 import { ThreeAmbientCanvas } from './ThreeAmbientCanvas';
 import { PatchNoticeModal } from './common/PatchNoticeModal';
 import { APP_VERSION, checkUpdates } from '../services/updater';
-import { exportDataAsJSON } from '../services/storage';
+import { exportDataAsJSON, mergeDeckData, sanitizeData } from '../services/storage';
 import {
+  getDataStorageInfo,
+  importLegacyV2Data,
   isAndroidDevice,
   openExternalUrl,
   pickCustomSoundFile,
+  pickSyncFolder,
   pinAndroidWidgetToHome,
   requestAllReminderPermissions,
+  type DataStorageInfo,
 } from '../services/platform';
 import { sfx } from '../services/audio';
 
 interface AppViewProps {
   data: DeckData;
+  quickCaptureTrigger?: number;
   onAddList: (name: string, icon: string) => string;
   onDeleteList: (listId: string) => void;
   onAddTask: (listId: string, title: string, dueDate?: string, dueTime?: string) => void;
@@ -54,6 +68,7 @@ interface AppViewProps {
   onToggleTask: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
   onUpdateSettings: (partial: Partial<AppSettings>) => void;
+  onReplaceData: (nextData: DeckData) => void;
   onSwitchToWidget: () => void;
   onMinimize: () => void;
   onCloseToTray: () => void;
@@ -62,8 +77,32 @@ interface AppViewProps {
 
 const LIST_ICONS = ['📋', '🎬', '📚', '🛒', '💼', '🎯', '🎵', '✈️', '🏠', '💡'];
 
+function formatShortcutLabel(accelerator: string): string {
+  return accelerator
+    .replace('CommandOrControl', 'Ctrl')
+    .replace(/\+/g, ' + ');
+}
+
+function captureKeyEventToAccelerator(e: React.KeyboardEvent): string | null {
+  const ignored = ['Control', 'Shift', 'Alt', 'Meta', 'OS', 'CapsLock', 'Tab'];
+  if (ignored.includes(e.key)) return null;
+  const parts: string[] = [];
+  if (e.ctrlKey || e.metaKey) parts.push('CommandOrControl');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  if (parts.length === 0) return null;
+
+  let key = e.key;
+  if (key === ' ') key = 'Space';
+  else if (key.length === 1) key = key.toUpperCase();
+  else if (key.startsWith('Arrow')) key = key.replace('Arrow', '');
+  parts.push(key);
+  return parts.join('+');
+}
+
 export const AppView: React.FC<AppViewProps> = ({
   data,
+  quickCaptureTrigger = 0,
   onAddList,
   onDeleteList,
   onAddTask,
@@ -71,12 +110,17 @@ export const AppView: React.FC<AppViewProps> = ({
   onToggleTask,
   onDeleteTask,
   onUpdateSettings,
+  onReplaceData,
   onSwitchToWidget,
   onMinimize,
   onCloseToTray,
   onTestReminder,
 }) => {
-  const [activeTab, setActiveTab] = useState<string>(data.lists[0]?.id || 'inbox');
+  const initialTab =
+    data.lists.some((l) => l.id === data.settings.defaultStartupList)
+      ? data.settings.defaultStartupList
+      : data.lists[0]?.id || 'inbox';
+  const [activeTab, setActiveTab] = useState<string>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [showOptionalTime, setShowOptionalTime] = useState(false);
@@ -94,14 +138,41 @@ export const AppView: React.FC<AppViewProps> = ({
   const [editDate, setEditDate] = useState('');
   const [editTime, setEditTime] = useState('');
 
-  // Updates
+  // Updates & Settings Status
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available'>('idle');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isPatchModalOpen, setIsPatchModalOpen] = useState(false);
   const [androidStatusMsg, setAndroidStatusMsg] = useState('');
+  const [capturingShortcut, setCapturingShortcut] = useState<'toggle' | 'switch' | 'capture' | null>(null);
+  const [shortcutMsg, setShortcutMsg] = useState('');
+  const [dataStatusMsg, setDataStatusMsg] = useState('');
+  const [storageInfo, setStorageInfo] = useState<DataStorageInfo | null>(null);
+
+  const taskInputRef = useRef<HTMLInputElement>(null);
+  const importFileRef = useRef<HTMLInputElement>(null);
+  const mobileAudioInputRef = useRef<HTMLInputElement>(null);
 
   const theme = THEMES[data.settings.theme] || THEMES.obsidian;
   const isMobile = isAndroidDevice();
+
+  useEffect(() => {
+    if (!isMobile) {
+      getDataStorageInfo().then((info) => {
+        if (info) setStorageInfo(info);
+      });
+    }
+  }, [data.tasks.length, data.lists.length]);
+
+  useEffect(() => {
+    if (quickCaptureTrigger > 0) {
+      if (activeTab === '__settings' || activeTab === '__about') {
+        setActiveTab(data.lists[0]?.id || 'inbox');
+      }
+      setTimeout(() => {
+        taskInputRef.current?.focus();
+      }, 60);
+    }
+  }, [quickCaptureTrigger]);
 
   const currentList = data.lists.find((l) => l.id === activeTab);
   const isRemindersView = activeTab === '__reminders';
@@ -181,13 +252,118 @@ export const AppView: React.FC<AppViewProps> = ({
   };
 
   const handlePickSound = async () => {
-    const path = await pickCustomSoundFile();
-    if (path) {
+    if (isMobile) {
+      mobileAudioInputRef.current?.click();
+      return;
+    }
+    const chosen = await pickCustomSoundFile();
+    if (chosen) {
       onUpdateSettings({
-        customSoundPath: path,
+        customSoundPath: chosen.path,
+        customSoundName: chosen.name,
         notificationSound: 'custom',
       });
-      sfx.playReminderChime(path, 'custom');
+      sfx.playReminderChime(chosen.path, 'custom');
+    }
+  };
+
+  const handleMobileAudioChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onUpdateSettings({
+          customSoundPath: reader.result,
+          customSoundName: file.name,
+          notificationSound: 'custom',
+        });
+        sfx.playReminderChime(reader.result, 'custom');
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleShortcutKeyDown = (
+    target: 'toggle' | 'switch' | 'capture',
+    e: React.KeyboardEvent
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      setCapturingShortcut(null);
+      return;
+    }
+    const acc = captureKeyEventToAccelerator(e);
+    if (!acc) return;
+
+    const existing = [
+      target !== 'toggle' ? data.settings.shortcutToggleWidget : null,
+      target !== 'switch' ? data.settings.shortcutSwitchMode : null,
+      target !== 'capture' ? data.settings.shortcutQuickCapture : null,
+    ];
+    if (existing.includes(acc)) {
+      setShortcutMsg('That shortcut is already assigned to another action.');
+      return;
+    }
+
+    setShortcutMsg(`Updated shortcut to ${formatShortcutLabel(acc)}`);
+    setCapturingShortcut(null);
+    if (target === 'toggle') onUpdateSettings({ shortcutToggleWidget: acc });
+    if (target === 'switch') onUpdateSettings({ shortcutSwitchMode: acc });
+    if (target === 'capture') onUpdateSettings({ shortcutQuickCapture: acc });
+  };
+
+  const handleResetShortcuts = () => {
+    sfx.playClick();
+    setCapturingShortcut(null);
+    setShortcutMsg('Shortcuts restored to defaults.');
+    onUpdateSettings({
+      shortcutToggleWidget: 'CommandOrControl+Shift+D',
+      shortcutSwitchMode: 'CommandOrControl+Shift+E',
+      shortcutQuickCapture: 'CommandOrControl+Shift+N',
+    });
+  };
+
+  const handleImportJsonFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        const cleanIncoming = sanitizeData(parsed);
+        const merged = mergeDeckData(data, cleanIncoming);
+        onReplaceData(merged);
+        setDataStatusMsg(
+          `Restored & merged ${cleanIncoming.tasks.length} items from ${file.name}.`
+        );
+      } catch {
+        setDataStatusMsg('Invalid JSON backup file. No changes were made.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleRestoreLegacyV2 = async () => {
+    sfx.playClick();
+    const migrated = await importLegacyV2Data();
+    if (migrated) {
+      onReplaceData(migrated);
+      setDataStatusMsg(`Imported D-Deck v2 data (${migrated.tasks.length} total tasks).`);
+    } else {
+      setDataStatusMsg('No earlier D-Deck v2 data file found to import.');
+    }
+  };
+
+  const handleChooseSyncFolder = async () => {
+    sfx.playClick();
+    const dir = await pickSyncFolder();
+    if (dir) {
+      onUpdateSettings({ syncFolderPath: dir });
+      setDataStatusMsg(`Backup mirror active: ${dir}`);
     }
   };
 
@@ -633,10 +809,24 @@ export const AppView: React.FC<AppViewProps> = ({
         {/* ========================================================= */}
         {isSettingsView && (
           <div className="flex-1 overflow-y-auto p-5 md:p-6 space-y-5">
+            <input
+              ref={importFileRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={handleImportJsonFile}
+            />
+            <input
+              ref={mobileAudioInputRef}
+              type="file"
+              accept="audio/*"
+              className="hidden"
+              onChange={handleMobileAudioChange}
+            />
             <div className="max-w-2xl space-y-5">
-              {/* 12 Themes Selector */}
+              {/* 12 Themes & Glass Opacity */}
               <section
-                className="p-4 rounded-xl space-y-3"
+                className="p-4 rounded-xl space-y-3.5"
                 style={{ background: theme.cardBg, border: `1px solid ${theme.border}` }}
               >
                 <div>
@@ -671,9 +861,284 @@ export const AppView: React.FC<AppViewProps> = ({
                     );
                   })}
                 </div>
+
+                {!isMobile && (
+                  <div className="pt-2 border-t flex flex-wrap items-center justify-between gap-3 text-xs" style={{ borderColor: theme.border }}>
+                    <div>
+                      <div className="font-medium">Desktop Widget Glass Opacity</div>
+                      <div className="text-[11px]" style={{ color: theme.mutedText }}>
+                        Fine-tune translucency over your desktop wallpaper ({data.settings.widgetOpacity ?? 100}%).
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={65}
+                      max={100}
+                      value={data.settings.widgetOpacity ?? 100}
+                      onChange={(e) =>
+                        onUpdateSettings({ widgetOpacity: Number(e.target.value) })
+                      }
+                      className="w-36 accent-current cursor-pointer"
+                      style={{ color: theme.accent }}
+                    />
+                  </div>
+                )}
               </section>
 
-              {/* Notification & Reminder Settings */}
+              {/* Desktop Window, Auto-Hide & Widget Placement */}
+              {!isMobile && (
+                <section
+                  className="p-4 rounded-xl space-y-3.5"
+                  style={{ background: theme.cardBg, border: `1px solid ${theme.border}` }}
+                >
+                  <div className="flex items-center gap-2">
+                    <Monitor className="w-4 h-4" style={{ color: theme.accent }} />
+                    <div>
+                      <h3 className="text-sm font-semibold">Window, Tray &amp; Widget Ergonomics</h3>
+                      <p className="text-xs" style={{ color: theme.mutedText }}>
+                        Control startup mode, active-app auto-hide, corner snap, and single-instance behavior.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <label
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg cursor-pointer"
+                      style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
+                    >
+                      <div>
+                        <div className="font-medium">Auto-Hide Over Other Apps</div>
+                        <div className="text-[10px]" style={{ color: theme.mutedText }}>
+                          Hides when Chrome, VS Code or other apps open; returns on Desktop or via shortcut
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={data.settings.autoHideWidgetOverApps ?? true}
+                        onChange={(e) =>
+                          onUpdateSettings({ autoHideWidgetOverApps: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-current shrink-0"
+                        style={{ color: theme.accent }}
+                      />
+                    </label>
+
+                    <label
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg cursor-pointer"
+                      style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
+                    >
+                      <div>
+                        <div className="font-medium">Launch with Windows</div>
+                        <div className="text-[10px]" style={{ color: theme.mutedText }}>
+                          Start single D-Deck background process automatically on sign-in
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={data.settings.startupOnBoot}
+                        onChange={(e) =>
+                          onUpdateSettings({ startupOnBoot: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-current shrink-0"
+                        style={{ color: theme.accent }}
+                      />
+                    </label>
+
+                    <label
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg cursor-pointer"
+                      style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
+                    >
+                      <div>
+                        <div className="font-medium">Pin Widget Always on Top</div>
+                        <div className="text-[10px]" style={{ color: theme.mutedText }}>
+                          Keep compact widget above desktop items when visible
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={data.settings.alwaysOnTop}
+                        onChange={(e) =>
+                          onUpdateSettings({ alwaysOnTop: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-current shrink-0"
+                        style={{ color: theme.accent }}
+                      />
+                    </label>
+
+                    <div>
+                      <label className="block text-[11px] mb-1" style={{ color: theme.mutedText }}>
+                        Close Button Action
+                      </label>
+                      <select
+                        value={data.settings.closeBehavior || 'tray'}
+                        onChange={(e) =>
+                          onUpdateSettings({ closeBehavior: e.target.value as CloseBehavior })
+                        }
+                        className="w-full px-3 py-2 rounded-lg focus:outline-none"
+                        style={{
+                          background: theme.inputBg,
+                          color: theme.text,
+                          border: `1px solid ${theme.border}`,
+                        }}
+                      >
+                        <option value="tray" style={{ background: '#18181B', color: '#FAFAFA' }}>Hide to System Tray</option>
+                        <option value="widget" style={{ background: '#18181B', color: '#FAFAFA' }}>Minimize to Desktop Widget</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] mb-1" style={{ color: theme.mutedText }}>
+                        Start Mode on Launch
+                      </label>
+                      <select
+                        value={data.settings.startMode || 'widget'}
+                        onChange={(e) =>
+                          onUpdateSettings({ startMode: e.target.value as StartMode })
+                        }
+                        className="w-full px-3 py-2 rounded-lg focus:outline-none"
+                        style={{
+                          background: theme.inputBg,
+                          color: theme.text,
+                          border: `1px solid ${theme.border}`,
+                        }}
+                      >
+                        <option value="widget" style={{ background: '#18181B', color: '#FAFAFA' }}>Compact Desktop Widget</option>
+                        <option value="app" style={{ background: '#18181B', color: '#FAFAFA' }}>Expanded Windows App</option>
+                        <option value="tray" style={{ background: '#18181B', color: '#FAFAFA' }}>Silent in System Tray</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] mb-1" style={{ color: theme.mutedText }}>
+                        Widget Screen Snap Position
+                      </label>
+                      <select
+                        value={data.settings.widgetSnapCorner || 'top-right'}
+                        onChange={(e) =>
+                          onUpdateSettings({ widgetSnapCorner: e.target.value as WidgetSnapCorner })
+                        }
+                        className="w-full px-3 py-2 rounded-lg focus:outline-none"
+                        style={{
+                          background: theme.inputBg,
+                          color: theme.text,
+                          border: `1px solid ${theme.border}`,
+                        }}
+                      >
+                        <option value="top-right" style={{ background: '#18181B', color: '#FAFAFA' }}>Top-Right Corner</option>
+                        <option value="bottom-right" style={{ background: '#18181B', color: '#FAFAFA' }}>Bottom-Right Corner</option>
+                        <option value="top-left" style={{ background: '#18181B', color: '#FAFAFA' }}>Top-Left Corner</option>
+                        <option value="remember" style={{ background: '#18181B', color: '#FAFAFA' }}>Remember Dragged Position</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="text-xs">
+                    <label className="block text-[11px] mb-1" style={{ color: theme.mutedText }}>
+                      Default Startup List
+                    </label>
+                    <select
+                      value={data.settings.defaultStartupList || 'inbox'}
+                      onChange={(e) =>
+                        onUpdateSettings({ defaultStartupList: e.target.value })
+                      }
+                      className="w-full sm:w-64 px-3 py-2 rounded-lg focus:outline-none"
+                      style={{
+                        background: theme.inputBg,
+                        color: theme.text,
+                        border: `1px solid ${theme.border}`,
+                      }}
+                    >
+                      {data.lists.map((l) => (
+                        <option key={l.id} value={l.id} style={{ background: '#18181B', color: '#FAFAFA' }}>
+                          {l.icon} {l.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </section>
+              )}
+
+              {/* Global Keyboard Shortcuts */}
+              {!isMobile && (
+                <section
+                  className="p-4 rounded-xl space-y-3"
+                  style={{ background: theme.cardBg, border: `1px solid ${theme.border}` }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Keyboard className="w-4 h-4" style={{ color: theme.accent }} />
+                      <div>
+                        <h3 className="text-sm font-semibold">Global Keyboard Shortcuts</h3>
+                        <p className="text-xs" style={{ color: theme.mutedText }}>
+                          Click any shortcut button, then press your new key combination (e.g. Ctrl+Shift+D).
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={handleResetShortcuts}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1"
+                      style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Reset</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 text-xs">
+                    {[
+                      {
+                        key: 'toggle' as const,
+                        label: 'Show / Hide Compact Widget (Peeks over active apps)',
+                        val: data.settings.shortcutToggleWidget || 'CommandOrControl+Shift+D',
+                      },
+                      {
+                        key: 'switch' as const,
+                        label: 'Switch Between Compact Widget & Windows App',
+                        val: data.settings.shortcutSwitchMode || 'CommandOrControl+Shift+E',
+                      },
+                      {
+                        key: 'capture' as const,
+                        label: 'Quick Capture Task Anywhere',
+                        val: data.settings.shortcutQuickCapture || 'CommandOrControl+Shift+N',
+                      },
+                    ].map((row) => {
+                      const listening = capturingShortcut === row.key;
+                      return (
+                        <div
+                          key={row.key}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg"
+                          style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
+                        >
+                          <span className="font-medium">{row.label}</span>
+                          <button
+                            onClick={() => {
+                              setShortcutMsg('');
+                              setCapturingShortcut(listening ? null : row.key);
+                            }}
+                            onKeyDown={(e) => listening && handleShortcutKeyDown(row.key, e)}
+                            onBlur={() => listening && setCapturingShortcut(null)}
+                            className="px-3 py-1 rounded-md font-mono text-[11px] font-semibold transition-all"
+                            style={{
+                              background: listening ? theme.accent : theme.cardBg,
+                              color: listening ? theme.accentText : theme.text,
+                              border: `1px solid ${listening ? theme.accent : theme.border}`,
+                            }}
+                          >
+                            {listening ? 'Press keys now...' : formatShortcutLabel(row.val)}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {shortcutMsg && (
+                    <p className="text-[11px] font-medium" style={{ color: theme.accent }}>
+                      {shortcutMsg}
+                    </p>
+                  )}
+                </section>
+              )}
+
+              {/* Notification & Smart Reminder Controls */}
               <section
                 className="p-4 rounded-xl space-y-3.5"
                 style={{ background: theme.cardBg, border: `1px solid ${theme.border}` }}
@@ -734,6 +1199,10 @@ export const AppView: React.FC<AppViewProps> = ({
                         value={data.settings.notificationSound}
                         onChange={(e) => {
                           const preset = e.target.value as ReminderSoundPreset;
+                          if (preset === 'custom' && !data.settings.customSoundPath) {
+                            handlePickSound();
+                            return;
+                          }
                           onUpdateSettings({ notificationSound: preset });
                           sfx.playReminderChime(data.settings.customSoundPath, preset);
                         }}
@@ -749,18 +1218,144 @@ export const AppView: React.FC<AppViewProps> = ({
                         <option value="pulse" style={{ background: '#18181B', color: '#FAFAFA' }}>Retro Pulse</option>
                         <option value="custom" style={{ background: '#18181B', color: '#FAFAFA' }}>Custom Audio File</option>
                       </select>
-                      {!isMobile && (
-                        <button
-                          onClick={handlePickSound}
-                          className="p-2 rounded-lg"
-                          style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
-                          title="Choose custom audio file"
-                        >
-                          <FolderOpen className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <button
+                        onClick={handlePickSound}
+                        className="p-2 rounded-lg"
+                        style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
+                        title="Choose custom audio file"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
+                </div>
+
+                {/* Custom Sound Saved File Pill */}
+                {(data.settings.customSoundPath || data.settings.notificationSound === 'custom') && (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs"
+                    style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Volume2 className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+                      <span className="truncate font-medium">
+                        {data.settings.customSoundName ||
+                          data.settings.customSoundPath?.split(/[\\/]/).pop() ||
+                          'No custom audio selected'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => {
+                          if (data.settings.customSoundPath) {
+                            sfx.playReminderChime(data.settings.customSoundPath, 'custom');
+                          } else {
+                            handlePickSound();
+                          }
+                        }}
+                        className="px-2 py-1 rounded text-[11px] font-medium"
+                        style={{ background: theme.cardBg, border: `1px solid ${theme.border}` }}
+                      >
+                        {data.settings.customSoundPath ? 'Play' : 'Choose'}
+                      </button>
+                      <button
+                        onClick={handlePickSound}
+                        className="px-2 py-1 rounded text-[11px] font-medium"
+                        style={{ background: theme.cardBg, border: `1px solid ${theme.border}` }}
+                      >
+                        Change
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Volume Slider, Snooze Interval & Quiet Hours */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
+                  <div
+                    className="p-2.5 rounded-lg flex items-center justify-between gap-2"
+                    style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
+                  >
+                    <span>Master Volume ({data.settings.soundVolume ?? 90}%)</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={data.settings.soundVolume ?? 90}
+                      onChange={(e) => {
+                        const vol = Number(e.target.value);
+                        sfx.setVolume(vol);
+                        onUpdateSettings({ soundVolume: vol });
+                      }}
+                      className="w-24 accent-current cursor-pointer"
+                      style={{ color: theme.accent }}
+                    />
+                  </div>
+
+                  <div>
+                    <select
+                      value={data.settings.snoozeMinutes ?? 10}
+                      onChange={(e) =>
+                        onUpdateSettings({ snoozeMinutes: Number(e.target.value) })
+                      }
+                      className="w-full h-full px-3 py-2 rounded-lg focus:outline-none"
+                      style={{
+                        background: theme.inputBg,
+                        color: theme.text,
+                        border: `1px solid ${theme.border}`,
+                      }}
+                    >
+                      <option value={5} style={{ background: '#18181B', color: '#FAFAFA' }}>Default Snooze: 5 minutes</option>
+                      <option value={10} style={{ background: '#18181B', color: '#FAFAFA' }}>Default Snooze: 10 minutes</option>
+                      <option value={15} style={{ background: '#18181B', color: '#FAFAFA' }}>Default Snooze: 15 minutes</option>
+                      <option value={30} style={{ background: '#18181B', color: '#FAFAFA' }}>Default Snooze: 30 minutes</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Quiet Hours (Do Not Disturb) */}
+                <div
+                  className="p-3 rounded-lg space-y-2 text-xs"
+                  style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Sliders className="w-3.5 h-3.5" style={{ color: theme.accent }} />
+                      <span className="font-medium">Quiet Hours (Mute Popups &amp; Chimes)</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(data.settings.quietHoursEnabled)}
+                      onChange={(e) =>
+                        onUpdateSettings({ quietHoursEnabled: e.target.checked })
+                      }
+                      className="w-4 h-4 accent-current"
+                      style={{ color: theme.accent }}
+                    />
+                  </div>
+                  {data.settings.quietHoursEnabled && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <span style={{ color: theme.mutedText }}>From</span>
+                      <input
+                        type="time"
+                        value={data.settings.quietHoursStart || '22:30'}
+                        onChange={(e) =>
+                          onUpdateSettings({ quietHoursStart: e.target.value })
+                        }
+                        className="px-2 py-1 rounded text-xs"
+                        style={{ background: theme.cardBg, border: `1px solid ${theme.border}`, color: theme.text }}
+                      />
+                      <span style={{ color: theme.mutedText }}>to</span>
+                      <input
+                        type="time"
+                        value={data.settings.quietHoursEnd || '07:30'}
+                        onChange={(e) =>
+                          onUpdateSettings({ quietHoursEnd: e.target.value })
+                        }
+                        className="px-2 py-1 rounded text-xs"
+                        style={{ background: theme.cardBg, border: `1px solid ${theme.border}`, color: theme.text }}
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -821,28 +1416,93 @@ export const AppView: React.FC<AppViewProps> = ({
                 )}
               </section>
 
-              {/* Desktop & Data */}
+              {/* JSON Data Persistence, Sync & Recovery */}
               <section
-                className="p-4 rounded-xl flex flex-wrap items-center justify-between gap-3"
+                className="p-4 rounded-xl space-y-3"
                 style={{ background: theme.cardBg, border: `1px solid ${theme.border}` }}
               >
-                <div className="text-xs">
-                  <div className="font-semibold text-sm">Local Offline Backup</div>
-                  <div style={{ color: theme.mutedText }}>
-                    Export all lists, tasks, and preferences as JSON anytime.
+                <div className="flex items-start justify-between gap-3">
+                  <div className="text-xs space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4" style={{ color: theme.accent }} />
+                      <span className="font-semibold text-sm">JSON Data Protection, Backup &amp; Sync</span>
+                    </div>
+                    <p style={{ color: theme.mutedText }}>
+                      All lists, tasks, and custom settings stay stored safely in JSON across every app update.
+                    </p>
+                    {storageInfo && (
+                      <p className="text-[11px] font-mono opacity-75 break-all pt-1">
+                        File: {storageInfo.dataFilePath} ({storageInfo.backupCount} auto-snapshots)
+                      </p>
+                    )}
                   </div>
                 </div>
-                <button
-                  onClick={() => {
-                    sfx.playClick();
-                    exportDataAsJSON(data);
-                  }}
-                  className="px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5"
-                  style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Export JSON</span>
-                </button>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <button
+                    onClick={() => {
+                      sfx.playClick();
+                      exportDataAsJSON(data);
+                    }}
+                    className="px-3.5 py-2 rounded-lg font-semibold flex items-center gap-1.5"
+                    style={{ background: theme.accent, color: theme.accentText }}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export JSON</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sfx.playClick();
+                      importFileRef.current?.click();
+                    }}
+                    className="px-3.5 py-2 rounded-lg font-semibold flex items-center gap-1.5"
+                    style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Import / Restore JSON</span>
+                  </button>
+
+                  {!isMobile && (
+                    <>
+                      <button
+                        onClick={handleRestoreLegacyV2}
+                        className="px-3.5 py-2 rounded-lg font-medium flex items-center gap-1.5"
+                        style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
+                      >
+                        <History className="w-3.5 h-3.5" style={{ color: theme.accent }} />
+                        <span>Import D-Deck v2.x Data</span>
+                      </button>
+
+                      <button
+                        onClick={handleChooseSyncFolder}
+                        className="px-3.5 py-2 rounded-lg font-medium flex items-center gap-1.5"
+                        style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        <span>{data.settings.syncFolderPath ? 'Change Sync Folder' : 'Mirror Sync Folder'}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {!isMobile && data.settings.syncFolderPath && (
+                  <div className="flex items-center justify-between text-[11px] px-3 py-1.5 rounded-lg" style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}>
+                    <span className="truncate">Mirroring JSON to: {data.settings.syncFolderPath}</span>
+                    <button
+                      onClick={() => onUpdateSettings({ syncFolderPath: undefined })}
+                      className="text-rose-400 hover:underline shrink-0 ml-2"
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                )}
+
+                {dataStatusMsg && (
+                  <p className="text-xs font-medium" style={{ color: theme.accent }}>
+                    {dataStatusMsg}
+                  </p>
+                )}
               </section>
             </div>
           </div>
@@ -1002,6 +1662,7 @@ export const AppView: React.FC<AppViewProps> = ({
                 >
                   <Plus className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
                   <input
+                    ref={taskInputRef}
                     type="text"
                     value={newTaskTitle}
                     onChange={(e) => setNewTaskTitle(e.target.value)}

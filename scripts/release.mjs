@@ -87,6 +87,24 @@ function buildPlainLanguageHighlights(commits, customNotes) {
 
   const joined = commits.join(' ').toLowerCase();
 
+  if (/\b(auto-hide|autohide|overlay|desktop)\b/.test(joined)) {
+    lines.add('Smart Desktop Widget now hides itself automatically when you open other apps like Chrome or VS Code, and returns cleanly on your desktop or shortcut press.');
+  }
+  if (/\b(shortcut|shortcuts|hotkey|quick-capture)\b/.test(joined)) {
+    lines.add('Customize your own keyboard shortcuts in App Settings to show/hide the widget, switch modes, or capture a quick task anywhere.');
+  }
+  if (/\b(single-instance|duplicate|tray|minimize)\b/.test(joined)) {
+    lines.add('Only one clean D-Deck app runs in the background — clicking the desktop icon or tray icon always brings back your running window without duplicates.');
+  }
+  if (/\b(backup|restore|import|migrate|data|json)\b/.test(joined)) {
+    lines.add('Your tasks and lists stay safely saved in JSON across updates, with one-click backup restore and automatic import from older D-Deck versions.');
+  }
+  if (/\b(status bar|insets|notch|safe-area|taskbar)\b/.test(joined)) {
+    lines.add('Fixed top status bar spacing on Android phones so nothing blocks the top buttons.');
+  }
+  if (/\b(quiet|volume|snooze)\b/.test(joined)) {
+    lines.add('Added master chime volume control, Quiet Hours (Do Not Disturb), and customizable snooze intervals.');
+  }
   if (/\b(rebuild|ui|theme|themes|design)\b/.test(joined)) {
     lines.add('Brand new, clean look for both Windows and Android, with 12 themes you can switch anytime.');
   }
@@ -102,8 +120,8 @@ function buildPlainLanguageHighlights(commits, customNotes) {
   if (/\b(installer|uninstaller|setup|updater|auto-updater|update)\b/.test(joined)) {
     lines.add('New clean Windows Installer & Uninstaller, plus automatic updates right inside the app.');
   }
-  if (/\b(reminder|notification|alarm|alert|sound)\b/.test(joined)) {
-    lines.add('Automatic reminders on time with custom alert sounds and notification styles.');
+  if (/\b(reminder|notification|alarm|alert|sound|custom)\b/.test(joined)) {
+    lines.add('Fixed custom alert sounds so your chosen audio file saves and plays reliably on every reminder.');
   }
   if (/\b(icon|logo|tray)\b/.test(joined)) {
     lines.add('Fixed app icon and taskbar tray icon so nothing looks cut off.');

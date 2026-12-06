@@ -6,15 +6,20 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -24,6 +29,25 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+
+    window.decorView.setBackgroundColor(Color.parseColor("#0C0D11"))
+    WindowCompat.getInsetsController(window, window.decorView)?.apply {
+      isAppearanceLightStatusBars = false
+      isAppearanceLightNavigationBars = false
+    }
+
+    val contentView = findViewById<View>(android.R.id.content)
+    ViewCompat.setOnApplyWindowInsetsListener(contentView) { view, windowInsets ->
+      val bars = windowInsets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+      )
+      val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+      val bottomPad = maxOf(bars.bottom, ime.bottom)
+      view.setPadding(bars.left, bars.top, bars.right, bottomPad)
+      view.setBackgroundColor(Color.parseColor("#0C0D11"))
+      windowInsets
+    }
+    ViewCompat.requestApplyInsets(contentView)
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       val perm = Manifest.permission.POST_NOTIFICATIONS
@@ -35,7 +59,9 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    webView.setBackgroundColor(Color.parseColor("#0C0D11"))
     webView.addJavascriptInterface(DDeckAndroidBridge(this, webView), "DDeckAndroid")
+    findViewById<View>(android.R.id.content)?.let { ViewCompat.requestApplyInsets(it) }
   }
 
   override fun onPause() {
