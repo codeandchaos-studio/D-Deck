@@ -1,6 +1,6 @@
 [package]
 name = "d-deck"
-version = "3.0.2"
+version = "3.0.3"
 description = "D-Deck: Lightweight Desktop Widget & Mobile Task App"
 authors = ["Code & Chaos"]
 edition = "2021"
