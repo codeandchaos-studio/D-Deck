@@ -87,6 +87,15 @@ function buildPlainLanguageHighlights(commits, customNotes) {
 
   const joined = commits.join(' ').toLowerCase();
 
+  if (/\b(undo|pin|reorder|drag|completed|drawer)\b/.test(joined)) {
+    lines.add('Drag items to reorder lists, pin favorites to the top, tuck finished items into a collapsible Completed section, and recover accidental deletes with a 5-second Undo button.');
+  }
+  if (/\b(widget sync|tap-to-tick|android widget|lock alarm|alarm)\b/.test(joined)) {
+    lines.add('Android Home & Lock Screen widget now syncs tasks instantly and lets you tick items or switch lists right from your home screen, with reliable background reminders.');
+  }
+  if (/\b(install now|apk|launcher icon|adaptive icon)\b/.test(joined)) {
+    lines.add('Fixed the Android app icon and added real download progress with an Install Now button for smoother phone updates.');
+  }
   if (/\b(auto-hide|autohide|overlay|desktop)\b/.test(joined)) {
     lines.add('Smart Desktop Widget now hides itself automatically when you open other apps like Chrome or VS Code, and returns cleanly on your desktop or shortcut press.');
   }

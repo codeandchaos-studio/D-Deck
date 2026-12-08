@@ -4,6 +4,7 @@ import type { UpdateInfo, UpdateProgress } from '../../types';
 import type { ThemeSpec } from '../../themes';
 import {
   applyUpdateAndRestart,
+  installDownloadedAndroidApk,
   isAndroidDevice,
   listenUpdateComplete,
   listenUpdateError,
@@ -27,13 +28,21 @@ export const PatchNoticeModal: React.FC<PatchNoticeModalProps> = ({
   theme,
   onClose,
 }) => {
-  const [stage, setStage] = useState<'prompt' | 'downloading' | 'ready' | 'error'>('prompt');
+  const [stage, setStage] = useState<'prompt' | 'downloading' | 'ready' | 'permission' | 'error'>('prompt');
   const [progress, setProgress] = useState<UpdateProgress>({
     percent: 0,
     downloadedMb: '0.0',
     totalMb: '6.0',
   });
   const [errMsg, setErrMsg] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setStage('prompt');
+      setErrMsg('');
+      setProgress({ percent: 0, downloadedMb: '0.0', totalMb: isAndroidDevice() ? '9.0' : '6.5' });
+    }
+  }, [isOpen, updateInfo?.latestVersion]);
 
   useEffect(() => {
     let unsubP: (() => void) | undefined;
@@ -61,10 +70,46 @@ export const PatchNoticeModal: React.FC<PatchNoticeModalProps> = ({
       unsubE = fn;
     });
 
+    const onAndroidUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<{
+        stage?: string;
+        percent?: number;
+        downloadedMb?: string;
+        totalMb?: string;
+        message?: string;
+      }>).detail;
+      if (!detail) return;
+      if (detail.stage === 'downloading') {
+        setStage('downloading');
+        setProgress({
+          percent: detail.percent ?? 0,
+          downloadedMb: detail.downloadedMb ?? '0.0',
+          totalMb: detail.totalMb ?? '9.0',
+        });
+      } else if (detail.stage === 'ready') {
+        setStage('ready');
+        setProgress({
+          percent: 100,
+          downloadedMb: detail.downloadedMb ?? '9.0',
+          totalMb: detail.totalMb ?? '9.0',
+        });
+        sfx.playComplete();
+      } else if (detail.stage === 'permission') {
+        setStage('permission');
+        setErrMsg(detail.message || "Allow 'Install unknown apps' for D-Deck, then tap Install Now.");
+      } else if (detail.stage === 'error') {
+        setStage('error');
+        setErrMsg(detail.message || 'Unable to download APK update.');
+      }
+    };
+
+    window.addEventListener('ddeck:android-update', onAndroidUpdate);
+
     return () => {
       if (unsubP) unsubP();
       if (unsubC) unsubC();
       if (unsubE) unsubE();
+      window.removeEventListener('ddeck:android-update', onAndroidUpdate);
     };
   }, []);
 
@@ -78,10 +123,16 @@ export const PatchNoticeModal: React.FC<PatchNoticeModalProps> = ({
     setErrMsg('');
     const winUrl = updateInfo.portableUrl || updateInfo.installerUrl || updateInfo.downloadUrl;
     const andUrl = updateInfo.androidApkUrl || updateInfo.downloadUrl;
-    await startInAppUpdate(winUrl, andUrl);
-    if (isMobile) {
-      setStage('ready');
+    const started = await startInAppUpdate(winUrl, andUrl);
+    if (!started) {
+      setStage('error');
+      setErrMsg('Unable to start update download.');
     }
+  };
+
+  const handleAndroidInstallNow = () => {
+    sfx.playClick();
+    installDownloadedAndroidApk();
   };
 
   const handleRestartApply = async () => {
@@ -177,26 +228,30 @@ export const PatchNoticeModal: React.FC<PatchNoticeModalProps> = ({
           </div>
         )}
 
-        {/* Ready State */}
-        {stage === 'ready' && (
+        {/* Ready / Permission State */}
+        {(stage === 'ready' || stage === 'permission') && (
           <div
             className="relative z-10 p-3.5 rounded-xl space-y-1"
             style={{
-              background: 'rgba(16, 185, 129, 0.14)',
-              border: '1px solid rgba(52, 211, 153, 0.45)',
+              background: stage === 'permission' ? 'rgba(245, 158, 11, 0.14)' : 'rgba(16, 185, 129, 0.14)',
+              border: stage === 'permission' ? '1px solid rgba(251, 191, 36, 0.5)' : '1px solid rgba(52, 211, 153, 0.45)',
             }}
           >
             <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
               <CheckCircle2 className="w-4 h-4 text-emerald-400" />
               <span>
-                {isMobile
-                  ? 'Update package ready — confirm install on Android!'
+                {stage === 'permission'
+                  ? 'One-time Android permission needed'
+                  : isMobile
+                  ? `D-Deck v${updateInfo.latestVersion} APK downloaded & ready!`
                   : `D-Deck v${updateInfo.latestVersion} downloaded & ready!`}
               </span>
             </div>
-            <p className="text-[11px] opacity-80 pl-6">
-              {isMobile
-                ? 'Tap Install when Android prompts to complete the update.'
+            <p className="text-[11px] opacity-85 pl-6">
+              {stage === 'permission'
+                ? errMsg || "Turn on 'Allow from this source' in Android Settings, then tap Install Now."
+                : isMobile
+                ? 'Tap Install Now below to update cleanly without losing any data.'
                 : 'Click below to apply the update silently and launch the new version.'}
             </p>
           </div>
@@ -223,7 +278,15 @@ export const PatchNoticeModal: React.FC<PatchNoticeModalProps> = ({
             </button>
           )}
 
-          {stage === 'ready' && !isMobile ? (
+          {(stage === 'ready' || stage === 'permission') && isMobile ? (
+            <button
+              onClick={handleAndroidInstallNow}
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-400 hover:bg-emerald-300 text-zinc-950 flex items-center gap-1.5 shadow-lg"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Install Now</span>
+            </button>
+          ) : stage === 'ready' && !isMobile ? (
             <button
               onClick={handleRestartApply}
               className="px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-400 hover:bg-emerald-300 text-zinc-950 flex items-center gap-1.5 shadow-lg"

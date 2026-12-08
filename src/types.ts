@@ -49,6 +49,8 @@ export interface TaskItem {
   title: string;
   notes?: string;
   completed: boolean;
+  pinned?: boolean;
+  order?: number;
   createdAt: string;
   completedAt?: string;
   dueDate?: string; // YYYY-MM-DD (strictly optional)

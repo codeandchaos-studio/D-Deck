@@ -167,8 +167,35 @@ export async function setStartupOnBoot(enabled: boolean): Promise<boolean> {
   }
 }
 
-export async function sendNativeNotification(title: string, body: string): Promise<void> {
+export function installDownloadedAndroidApk(): boolean {
+  if (!isAndroidDevice()) return false;
+  try {
+    const bridge = (window as unknown as {
+      DDeckAndroid?: { installDownloadedApk?: () => boolean };
+    }).DDeckAndroid;
+    return bridge?.installDownloadedApk ? bridge.installDownloadedApk() : false;
+  } catch {
+    return false;
+  }
+}
+
+export async function sendNativeNotification(
+  title: string,
+  body: string,
+  opts?: { taskId?: string; snoozeMinutes?: number }
+): Promise<void> {
   if (!isTauriRuntime()) return;
+  if (!isAndroidDevice() && opts?.taskId) {
+    try {
+      const ok = await invoke<boolean>('send_windows_action_notification', {
+        title,
+        body,
+        taskId: opts.taskId,
+        snoozeMinutes: opts.snoozeMinutes ?? 10,
+      });
+      if (ok) return;
+    } catch {}
+  }
   try {
     let granted = await isPermissionGranted();
     if (!granted) {
@@ -190,6 +217,13 @@ export async function requestAllReminderPermissions(): Promise<boolean> {
       granted = perm === 'granted';
     }
     if (isAndroidDevice()) {
+      const bridge = (window as unknown as {
+        DDeckAndroid?: { requestExactAlarmAndInstallPermissions?: () => boolean };
+      }).DDeckAndroid;
+      if (bridge?.requestExactAlarmAndInstallPermissions) {
+        const exactOk = bridge.requestExactAlarmAndInstallPermissions();
+        return granted && exactOk;
+      }
       try {
         await invoke('request_android_alarm_permission');
       } catch {}
@@ -336,10 +370,39 @@ export async function listenNativeModeSwitch(cb: (mode: ViewMode) => void): Prom
 }
 
 export async function listenQuickCapture(cb: () => void): Promise<() => void> {
-  if (!isTauriRuntime()) return () => {};
-  try {
-    return await listen('deck:quick-capture', () => cb());
-  } catch {
-    return () => {};
+  const domHandler = () => cb();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('ddeck:quick-capture', domHandler);
   }
+  let tauriUnlisten = () => {};
+  if (isTauriRuntime()) {
+    try {
+      tauriUnlisten = await listen('deck:quick-capture', () => cb());
+    } catch {}
+  }
+  return () => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('ddeck:quick-capture', domHandler);
+    }
+    tauriUnlisten();
+  };
+}
+
+export async function listenDataReloaded(cb: () => void): Promise<() => void> {
+  const domHandler = () => cb();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('ddeck:android-data-updated', domHandler);
+  }
+  let tauriUnlisten = () => {};
+  if (isTauriRuntime()) {
+    try {
+      tauriUnlisten = await listen('deck:data-reloaded', () => cb());
+    } catch {}
+  }
+  return () => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('ddeck:android-data-updated', domHandler);
+    }
+    tauriUnlisten();
+  };
 }

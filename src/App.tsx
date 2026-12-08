@@ -10,12 +10,13 @@ import type {
   ViewMode,
 } from './types';
 import { THEMES } from './themes';
-import { loadDeckData, saveDeckData } from './services/storage';
+import { formatLocalDate, loadDeckData, saveDeckData } from './services/storage';
 import {
   applyWindowBehaviorSettings,
   closeOrHideNativeWindow,
   getLaunchMode,
   isAndroidDevice,
+  listenDataReloaded,
   listenNativeModeSwitch,
   listenQuickCapture,
   minimizeNativeWindow,
@@ -32,7 +33,13 @@ import { AppView } from './components/AppView';
 import { InstallerView } from './components/InstallerView';
 import { NotificationToast } from './components/common/NotificationToast';
 import { PatchNoticeModal } from './components/common/PatchNoticeModal';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, RotateCcw, X } from 'lucide-react';
+
+interface UndoState {
+  label: string;
+  seconds: number;
+  prevData: DeckData;
+}
 
 export const App: React.FC = () => {
   const [launchMode, setLaunchMode] = useState<LaunchMode>('app');
@@ -44,10 +51,12 @@ export const App: React.FC = () => {
   const [isAutoUpdateOpen, setIsAutoUpdateOpen] = useState(false);
   const [showThankYouBanner, setShowThankYouBanner] = useState(false);
   const [quickCaptureTrigger, setQuickCaptureTrigger] = useState(0);
+  const [undoState, setUndoState] = useState<UndoState | null>(null);
 
   useEffect(() => {
     let unsub: (() => void) | undefined;
     let unsubCapture: (() => void) | undefined;
+    let unsubReload: (() => void) | undefined;
     let updateTimer: ReturnType<typeof setTimeout> | undefined;
 
     async function init() {
@@ -84,6 +93,10 @@ export const App: React.FC = () => {
       unsubCapture = await listenQuickCapture(() => {
         setQuickCaptureTrigger((n) => n + 1);
       });
+      unsubReload = await listenDataReloaded(async () => {
+        const refreshed = await loadDeckData();
+        setData(refreshed);
+      });
 
       // Automatic background update check 7 seconds after startup (skip on immediate post-update boot)
       if (mode !== 'updated') {
@@ -107,9 +120,22 @@ export const App: React.FC = () => {
     return () => {
       if (unsub) unsub();
       if (unsubCapture) unsubCapture();
+      if (unsubReload) unsubReload();
       if (updateTimer) clearTimeout(updateTimer);
     };
   }, []);
+
+  useEffect(() => {
+    if (!undoState) return;
+    const t = setInterval(() => {
+      setUndoState((prev) => {
+        if (!prev) return null;
+        if (prev.seconds <= 1) return null;
+        return { ...prev, seconds: prev.seconds - 1 };
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [Boolean(undoState)]);
 
   useEffect(() => {
     if (!data) return;
@@ -162,7 +188,10 @@ export const App: React.FC = () => {
         if (diffSec <= 70 && diffSec >= 20 && !stages.pre1) {
           stages.pre1 = true;
           mutated = true;
-          sendNativeNotification('D-Deck (Upcoming in 1m)', task.title);
+          sendNativeNotification('D-Deck (Upcoming in 1m)', task.title, {
+            taskId: task.id,
+            snoozeMinutes: snoozeMin,
+          });
           sfx.playReminderChime();
           setActiveToast({
             id: `${task.id}-pre1`,
@@ -177,7 +206,10 @@ export const App: React.FC = () => {
         if (diffSec <= 15 && diffSec >= -35 && !stages.exact) {
           stages.exact = true;
           mutated = true;
-          sendNativeNotification('D-Deck Reminder', `${task.title} (${task.dueTime})`);
+          sendNativeNotification('D-Deck Reminder', `${task.title} (${task.dueTime})`, {
+            taskId: task.id,
+            snoozeMinutes: snoozeMin,
+          });
           sfx.playReminderChime();
           setActiveToast({
             id: `${task.id}-exact`,
@@ -194,7 +226,10 @@ export const App: React.FC = () => {
           if (overdueMin >= 1 && stages.lastMinuteNotified !== overdueMin) {
             stages.lastMinuteNotified = overdueMin;
             mutated = true;
-            sendNativeNotification(`D-Deck Reminder (+${overdueMin}m)`, task.title);
+            sendNativeNotification(`D-Deck Reminder (+${overdueMin}m)`, task.title, {
+              taskId: task.id,
+              snoozeMinutes: snoozeMin,
+            });
             sfx.playReminderChime();
             setActiveToast({
               id: `${task.id}-od-${overdueMin}`,
@@ -259,6 +294,12 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteList = (listId: string) => {
+    const removed = data.lists.find((l) => l.id === listId);
+    setUndoState({
+      label: `Deleted list "${removed?.name || 'List'}"`,
+      seconds: 5,
+      prevData: data,
+    });
     const next: DeckData = {
       ...data,
       lists: data.lists.filter((l) => l.id !== listId),
@@ -269,12 +310,13 @@ export const App: React.FC = () => {
 
   const handleAddTask = (listId: string, title: string, dueDate?: string, dueTime?: string) => {
     const hasSchedule = Boolean(dueDate || dueTime);
-    const resolvedDate = dueDate || (dueTime ? new Date().toISOString().split('T')[0] : undefined);
+    const resolvedDate = dueDate || (dueTime ? formatLocalDate(new Date()) : undefined);
     const newItem: TaskItem = {
       id: 'task-' + Date.now(),
       listId,
       title,
       completed: false,
+      pinned: false,
       createdAt: new Date().toISOString(),
       dueDate: resolvedDate,
       dueTime,
@@ -307,16 +349,59 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleTogglePin = (taskId: string) => {
+    const nextTasks = data.tasks.map((t) =>
+      t.id === taskId ? { ...t, pinned: !t.pinned } : t
+    );
+    commitData({ ...data, tasks: nextTasks });
+  };
+
+  const handleReorderTasks = (draggedId: string, targetId: string) => {
+    if (draggedId === targetId) return;
+    const nextTasks = [...data.tasks];
+    const fromIdx = nextTasks.findIndex((t) => t.id === draggedId);
+    const toIdx = nextTasks.findIndex((t) => t.id === targetId);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const [moved] = nextTasks.splice(fromIdx, 1);
+    nextTasks.splice(toIdx, 0, moved);
+    commitData({ ...data, tasks: nextTasks });
+  };
+
   const handleDeleteTask = (taskId: string) => {
+    const removed = data.tasks.find((t) => t.id === taskId);
+    if (removed) {
+      setUndoState({
+        label: `Deleted "${removed.title}"`,
+        seconds: 5,
+        prevData: data,
+      });
+    }
     commitData({
       ...data,
       tasks: data.tasks.filter((t) => t.id !== taskId),
     });
   };
 
+  const handleClearCompleted = (listId?: string) => {
+    const targetCompleted = data.tasks.filter((t) =>
+      t.completed && (!listId || listId === '__reminders' ? Boolean(t.dueDate || t.dueTime) : t.listId === listId)
+    );
+    if (targetCompleted.length === 0) return;
+    const removeIds = new Set(targetCompleted.map((t) => t.id));
+    setUndoState({
+      label: `Cleared ${targetCompleted.length} completed item${targetCompleted.length > 1 ? 's' : ''}`,
+      seconds: 5,
+      prevData: data,
+    });
+    commitData({
+      ...data,
+      tasks: data.tasks.filter((t) => !removeIds.has(t.id)),
+    });
+  };
+
   const handleSnoozeTask = (taskId: string, minutes: number) => {
     const target = new Date(Date.now() + minutes * 60 * 1000);
-    const dueDate = target.toISOString().split('T')[0];
+    const dueDate = formatLocalDate(target);
     const hh = String(target.getHours()).padStart(2, '0');
     const mm = String(target.getMinutes()).padStart(2, '0');
     const nextTasks = data.tasks.map((t) =>
@@ -390,7 +475,8 @@ export const App: React.FC = () => {
         <WidgetView
           data={data}
           quickCaptureTrigger={quickCaptureTrigger}
-          onAddTask={(listId, title) => handleAddTask(listId, title)}
+          onAddTask={(listId, title, dueDate, dueTime) => handleAddTask(listId, title, dueDate, dueTime)}
+          onUpdateTask={handleUpdateTask}
           onToggleTask={handleToggleTask}
           onDeleteTask={handleDeleteTask}
           onExpandToApp={() => handleSwitchMode('app')}
@@ -412,6 +498,9 @@ export const App: React.FC = () => {
           onAddTask={handleAddTask}
           onUpdateTask={handleUpdateTask}
           onToggleTask={handleToggleTask}
+          onTogglePin={handleTogglePin}
+          onReorderTasks={handleReorderTasks}
+          onClearCompleted={handleClearCompleted}
           onDeleteTask={handleDeleteTask}
           onUpdateSettings={handleUpdateSettings}
           onReplaceData={(nextData) => commitData(nextData)}
@@ -420,6 +509,38 @@ export const App: React.FC = () => {
           onCloseToTray={closeOrHideNativeWindow}
           onTestReminder={handleTestReminder}
         />
+      )}
+
+      {/* 5-Second Undo Snackbar */}
+      {undoState && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl shadow-2xl flex items-center gap-3 text-xs"
+             style={{
+               background: activeTheme.surfaceBg,
+               color: activeTheme.text,
+               border: `1px solid ${activeTheme.accent}`,
+               backdropFilter: `blur(${activeTheme.blurPx}px)`,
+             }}>
+          <span className="truncate max-w-[200px]">{undoState.label}</span>
+          <button
+            onClick={() => {
+              sfx.playClick();
+              commitData(undoState.prevData);
+              setUndoState(null);
+            }}
+            className="px-2.5 py-1 rounded-lg font-semibold flex items-center gap-1 shrink-0"
+            style={{ background: activeTheme.accent, color: activeTheme.accentText }}
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Undo ({undoState.seconds}s)</span>
+          </button>
+          <button
+            onClick={() => setUndoState(null)}
+            className="opacity-65 hover:opacity-100 p-0.5"
+            title="Dismiss"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
 
       <NotificationToast

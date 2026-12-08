@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "d-deck"
-version = "3.0.0"
+version = "3.0.2"
 dependencies = [
  "serde",
  "serde_json",

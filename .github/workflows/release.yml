@@ -116,6 +116,9 @@ jobs:
       - name: Build & Sign Android APK
         env:
           _JAVA_OPTIONS: -Xmx2048m -XX:MaxMetaspaceSize=512m
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           npx tauri android build --apk --target aarch64
           mkdir -p release/android
@@ -123,9 +126,16 @@ jobs:
           VER="${TAG#v}"
           APK_PATH=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
           KEYSTORE="/tmp/ddeck-ci.jks"
-          keytool -genkeypair -v -keystore "$KEYSTORE" -alias ddeck -keyalg RSA -keysize 2048 -validity 10000 -storepass ddeckstudio -keypass ddeckstudio -dname "CN=D-Deck, OU=Code and Chaos, O=Code and Chaos, L=Studio, ST=IN, C=IN"
+          KS_PASS="${ANDROID_KEYSTORE_PASS:-ddeckstudio}"
+          KS_ALIAS="${ANDROID_KEY_ALIAS:-ddeck}"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; generating temporary CI keystore. Add secret to enable in-place APK updates across releases."
+            keytool -genkeypair -v -keystore "$KEYSTORE" -alias "$KS_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -storepass "$KS_PASS" -keypass "$KS_PASS" -dname "CN=D-Deck, OU=Code and Chaos, O=Code and Chaos, L=Studio, ST=IN, C=IN"
+          fi
           "${ANDROID_HOME}/build-tools/35.0.1/zipalign" -f -p 4 "$APK_PATH" /tmp/ddeck-aligned.apk
-          "${ANDROID_HOME}/build-tools/35.0.1/apksigner" sign --ks "$KEYSTORE" --ks-key-alias ddeck --ks-pass pass:ddeckstudio --key-pass pass:ddeckstudio --out "release/android/D-Deck-Android-${VER}.apk" /tmp/ddeck-aligned.apk
+          "${ANDROID_HOME}/build-tools/35.0.1/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$KS_ALIAS" --ks-pass "pass:${KS_PASS}" --key-pass "pass:${KS_PASS}" --out "release/android/D-Deck-Android-${VER}.apk" /tmp/ddeck-aligned.apk
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4

@@ -2,11 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Check,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Download,
   ExternalLink,
   FolderOpen,
   Globe,
+  GripVertical,
   History,
   Info,
   Keyboard,
@@ -22,6 +25,7 @@ import {
   Sliders,
   Smartphone,
   Sparkles,
+  Star,
   Trash2,
   Upload,
   Volume2,
@@ -44,7 +48,13 @@ import { DDeckLogo } from './common/DDeckLogo';
 import { ThreeAmbientCanvas } from './ThreeAmbientCanvas';
 import { PatchNoticeModal } from './common/PatchNoticeModal';
 import { APP_VERSION, checkUpdates } from '../services/updater';
-import { exportDataAsJSON, mergeDeckData, sanitizeData } from '../services/storage';
+import {
+  detectOptionalTime,
+  exportDataAsJSON,
+  formatLocalDate,
+  mergeDeckData,
+  sanitizeData,
+} from '../services/storage';
 import {
   getDataStorageInfo,
   importLegacyV2Data,
@@ -66,6 +76,9 @@ interface AppViewProps {
   onAddTask: (listId: string, title: string, dueDate?: string, dueTime?: string) => void;
   onUpdateTask: (task: TaskItem) => void;
   onToggleTask: (taskId: string) => void;
+  onTogglePin: (taskId: string) => void;
+  onReorderTasks: (draggedId: string, targetId: string) => void;
+  onClearCompleted: (listId?: string) => void;
   onDeleteTask: (taskId: string) => void;
   onUpdateSettings: (partial: Partial<AppSettings>) => void;
   onReplaceData: (nextData: DeckData) => void;
@@ -108,6 +121,9 @@ export const AppView: React.FC<AppViewProps> = ({
   onAddTask,
   onUpdateTask,
   onToggleTask,
+  onTogglePin,
+  onReorderTasks,
+  onClearCompleted,
   onDeleteTask,
   onUpdateSettings,
   onReplaceData,
@@ -122,10 +138,14 @@ export const AppView: React.FC<AppViewProps> = ({
       : data.lists[0]?.id || 'inbox';
   const [activeTab, setActiveTab] = useState<string>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
+  const [showMobileSearch, setShowMobileSearch] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [showOptionalTime, setShowOptionalTime] = useState(false);
   const [optDate, setOptDate] = useState('');
   const [optTime, setOptTime] = useState('');
+  const [completedExpanded, setCompletedExpanded] = useState(false);
+  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
 
   // New List Creator
   const [isAddingList, setIsAddingList] = useState(false);
@@ -192,6 +212,12 @@ export const AppView: React.FC<AppViewProps> = ({
     return true;
   });
 
+  const pendingTasks = visibleTasks
+    .filter((t) => !t.completed)
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  const completedTasks = visibleTasks.filter((t) => t.completed);
+  const detectedSmartTime = detectOptionalTime(newTaskTitle);
+
   const handleCreateList = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newListName.trim()) return;
@@ -202,13 +228,18 @@ export const AppView: React.FC<AppViewProps> = ({
     setActiveTab(createdId);
   };
 
-  const handleAddItem = (e: React.FormEvent) => {
+  const handleAddItem = (e: React.FormEvent, attachSmartTime?: string) => {
     e.preventDefault();
     if (!newTaskTitle.trim()) return;
     sfx.playClick();
     const targetListId = currentList?.id || data.lists[0]?.id || 'inbox';
-    const d = showOptionalTime && optDate ? optDate : isRemindersView ? new Date().toISOString().split('T')[0] : undefined;
-    const tm = showOptionalTime && optTime ? optTime : undefined;
+    const d =
+      showOptionalTime && optDate
+        ? optDate
+        : attachSmartTime || isRemindersView
+        ? formatLocalDate(new Date())
+        : undefined;
+    const tm = attachSmartTime || (showOptionalTime && optTime ? optTime : undefined);
     onAddTask(targetListId, newTaskTitle.trim(), d, tm);
     setNewTaskTitle('');
     setOptDate('');
@@ -638,6 +669,21 @@ export const AppView: React.FC<AppViewProps> = ({
           <DDeckLogo size="sm" showText textColor={theme.text} />
           <div className="flex items-center gap-1.5">
             <button
+              onClick={() => {
+                sfx.playClick();
+                setShowMobileSearch(!showMobileSearch);
+              }}
+              className="p-1.5 rounded-md"
+              style={{
+                background: showMobileSearch || searchQuery ? theme.accent : theme.cardBg,
+                color: showMobileSearch || searchQuery ? theme.accentText : theme.text,
+                border: `1px solid ${theme.border}`,
+              }}
+              title="Search tasks"
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+            <button
               onClick={handlePinAndroidWidget}
               className="px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1"
               style={{ background: theme.cardBg, border: `1px solid ${theme.border}` }}
@@ -668,27 +714,65 @@ export const AppView: React.FC<AppViewProps> = ({
           </div>
         </div>
 
+        {/* Mobile Search Bar */}
+        {showMobileSearch && !isSettingsView && !isAboutView && (
+          <div
+            className="flex md:hidden items-center gap-2 px-4 py-2 border-b"
+            style={{ borderColor: theme.border, background: theme.sidebarBg }}
+          >
+            <Search className="w-3.5 h-3.5 opacity-60 shrink-0" />
+            <input
+              type="text"
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search items in this list..."
+              className="w-full bg-transparent text-xs focus:outline-none"
+              style={{ color: theme.text }}
+            />
+            {searchQuery && (
+              <button onClick={() => setSearchQuery('')} className="text-xs opacity-70 px-1">
+                ×
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Mobile List Chips */}
         <div
           className="flex md:hidden items-center gap-1.5 px-4 py-2 overflow-x-auto border-b text-xs"
           style={{ borderColor: theme.border }}
         >
           {data.lists.map((l) => (
-            <button
+            <div
               key={l.id}
               onClick={() => {
                 sfx.playClick();
                 setActiveTab(l.id);
               }}
-              className="shrink-0 px-3 py-1 rounded-full font-medium"
+              className="shrink-0 flex items-center gap-1.5 px-3 py-1 rounded-full font-medium cursor-pointer"
               style={{
                 background: activeTab === l.id ? theme.accent : theme.cardBg,
                 color: activeTab === l.id ? theme.accentText : theme.text,
                 border: `1px solid ${theme.border}`,
               }}
             >
-              {l.icon} {l.name}
-            </button>
+              <span>{l.icon} {l.name}</span>
+              {l.id !== 'inbox' && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    sfx.playClick();
+                    onDeleteList(l.id);
+                    if (activeTab === l.id) setActiveTab('inbox');
+                  }}
+                  className="opacity-75 hover:opacity-100 text-[11px] leading-none"
+                  title="Delete list"
+                >
+                  ×
+                </button>
+              )}
+            </div>
           ))}
           <button
             onClick={() => {
@@ -1655,7 +1739,7 @@ export const AppView: React.FC<AppViewProps> = ({
           <>
             {/* Quick Add Bar */}
             <div className="px-4 md:px-6 pt-4 pb-2 space-y-2">
-              <form onSubmit={handleAddItem} className="flex items-center gap-2">
+              <form onSubmit={(e) => handleAddItem(e)} className="flex items-center gap-2">
                 <div
                   className="flex-1 flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition-all"
                   style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
@@ -1689,6 +1773,27 @@ export const AppView: React.FC<AppViewProps> = ({
                 </button>
               </form>
 
+              {detectedSmartTime && !showOptionalTime && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={(e) => handleAddItem(e, detectedSmartTime)}
+                    className="px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 border transition-all"
+                    style={{
+                      background: theme.cardBg,
+                      borderColor: theme.accent,
+                      color: theme.accent,
+                    }}
+                  >
+                    <Clock className="w-3 h-3" />
+                    <span>Attach reminder at {detectedSmartTime}</span>
+                  </button>
+                  <span className="text-[11px]" style={{ color: theme.mutedText }}>
+                    Optional — press Enter normally for a plain item
+                  </span>
+                </div>
+              )}
+
               {showOptionalTime && (
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <input
@@ -1712,8 +1817,8 @@ export const AppView: React.FC<AppViewProps> = ({
               )}
             </div>
 
-            {/* Clean Task Rows */}
-            <div className="flex-1 overflow-y-auto px-4 md:px-6 py-2 space-y-1.5">
+            {/* Clean Task Rows (Pending + Drag Reorder + Pin + Collapsible Completed Drawer) */}
+            <div className="flex-1 overflow-y-auto px-4 md:px-6 py-2 space-y-2">
               {visibleTasks.length === 0 ? (
                 <div
                   className="py-12 px-4 rounded-xl text-center space-y-1.5"
@@ -1727,137 +1832,262 @@ export const AppView: React.FC<AppViewProps> = ({
                   </p>
                 </div>
               ) : (
-                visibleTasks.map((task) => {
-                  const isEditing = editingTaskId === task.id;
-                  if (isEditing) {
-                    return (
+                <>
+                  <div className="space-y-1.5">
+                    {pendingTasks.length === 0 && completedTasks.length > 0 && (
                       <div
-                        key={task.id}
-                        className="p-3 rounded-xl space-y-2"
-                        style={{ background: theme.cardHoverBg, border: `1px solid ${theme.accent}` }}
+                        className="py-6 px-4 rounded-xl text-center text-xs"
+                        style={{ background: theme.cardBg, border: `1px solid ${theme.border}`, color: theme.mutedText }}
                       >
-                        <input
-                          type="text"
-                          value={editTitle}
-                          onChange={(e) => setEditTitle(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') saveEditTask(task);
-                            if (e.key === 'Escape') setEditingTaskId(null);
-                          }}
-                          autoFocus
-                          className="w-full px-2.5 py-1.5 rounded-lg text-xs focus:outline-none"
-                          style={{ background: theme.inputBg, border: `1px solid ${theme.border}`, color: theme.text }}
-                        />
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="date"
-                              value={editDate}
-                              onChange={(e) => setEditDate(e.target.value)}
-                              className="px-2 py-1 rounded text-[11px]"
-                              style={{ background: theme.inputBg, border: `1px solid ${theme.border}`, color: theme.text }}
-                            />
-                            <input
-                              type="time"
-                              value={editTime}
-                              onChange={(e) => setEditTime(e.target.value)}
-                              className="px-2 py-1 rounded text-[11px]"
-                              style={{ background: theme.inputBg, border: `1px solid ${theme.border}`, color: theme.text }}
-                            />
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              onClick={() => setEditingTaskId(null)}
-                              className="px-2.5 py-1 rounded opacity-70 hover:opacity-100"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              onClick={() => saveEditTask(task)}
-                              className="px-3 py-1 rounded font-semibold"
-                              style={{ background: theme.accent, color: theme.accentText }}
-                            >
-                              Save
-                            </button>
-                          </div>
-                        </div>
+                        All items checked off! Expand Completed below to review or clear.
                       </div>
-                    );
-                  }
+                    )}
 
-                  return (
-                    <div
-                      key={task.id}
-                      onClick={() => {
-                        if (!task.completed) sfx.playComplete();
-                        else sfx.playClick();
-                        onToggleTask(task.id);
-                      }}
-                      className="group flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl cursor-pointer transition-all"
-                      style={{
-                        background: theme.cardBg,
-                        border: `1px solid ${theme.border}`,
-                      }}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className="w-4 h-4 rounded-[5px] border flex items-center justify-center shrink-0 transition-all"
-                          style={{
-                            borderColor: task.completed ? '#10B981' : theme.mutedText,
-                            background: task.completed ? '#10B981' : 'transparent',
-                            color: '#09090B',
-                          }}
-                        >
-                          {task.completed && <Check className="w-3 h-3 stroke-[3]" />}
-                        </div>
-                        <span
-                          className={`text-xs md:text-[13px] truncate ${
-                            task.completed ? 'line-through opacity-45' : ''
-                          }`}
-                        >
-                          {task.title}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        {(task.dueDate || task.dueTime) && (
-                          <span
-                            className="text-[11px] px-2 py-0.5 rounded-md flex items-center gap-1"
-                            style={{
-                              background: theme.inputBg,
-                              border: `1px solid ${theme.border}`,
-                              color: theme.accent,
-                            }}
+                    {pendingTasks.map((task) => {
+                      const isEditing = editingTaskId === task.id;
+                      if (isEditing) {
+                        return (
+                          <div
+                            key={task.id}
+                            className="p-3 rounded-xl space-y-2"
+                            style={{ background: theme.cardHoverBg, border: `1px solid ${theme.accent}` }}
                           >
-                            <Bell className="w-2.5 h-2.5" />
-                            <span>{[task.dueDate, task.dueTime].filter(Boolean).join(' • ')}</span>
-                          </span>
-                        )}
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            startEditTask(task);
+                            <input
+                              type="text"
+                              value={editTitle}
+                              onChange={(e) => setEditTitle(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') saveEditTask(task);
+                                if (e.key === 'Escape') setEditingTaskId(null);
+                              }}
+                              autoFocus
+                              className="w-full px-2.5 py-1.5 rounded-lg text-xs focus:outline-none"
+                              style={{ background: theme.inputBg, border: `1px solid ${theme.border}`, color: theme.text }}
+                            />
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="date"
+                                  value={editDate}
+                                  onChange={(e) => setEditDate(e.target.value)}
+                                  className="px-2 py-1 rounded text-[11px]"
+                                  style={{ background: theme.inputBg, border: `1px solid ${theme.border}`, color: theme.text }}
+                                />
+                                <input
+                                  type="time"
+                                  value={editTime}
+                                  onChange={(e) => setEditTime(e.target.value)}
+                                  className="px-2 py-1 rounded text-[11px]"
+                                  style={{ background: theme.inputBg, border: `1px solid ${theme.border}`, color: theme.text }}
+                                />
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  onClick={() => setEditingTaskId(null)}
+                                  className="px-2.5 py-1 rounded opacity-70 hover:opacity-100"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  onClick={() => saveEditTask(task)}
+                                  className="px-3 py-1 rounded font-semibold"
+                                  style={{ background: theme.accent, color: theme.accentText }}
+                                >
+                                  Save
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div
+                          key={task.id}
+                          draggable={!isMobile}
+                          onDragStart={() => setDragTaskId(task.id)}
+                          onDragOver={(e) => {
+                            if (!isMobile) {
+                              e.preventDefault();
+                              setDragOverId(task.id);
+                            }
                           }}
-                          className="opacity-0 group-hover:opacity-100 p-1 rounded opacity-70 hover:opacity-100"
-                          title="Edit"
+                          onDragLeave={() => setDragOverId(null)}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            setDragOverId(null);
+                            if (dragTaskId && dragTaskId !== task.id) {
+                              onReorderTasks(dragTaskId, task.id);
+                            }
+                            setDragTaskId(null);
+                          }}
+                          onDragEnd={() => {
+                            setDragTaskId(null);
+                            setDragOverId(null);
+                          }}
+                          onClick={() => {
+                            sfx.playComplete();
+                            onToggleTask(task.id);
+                          }}
+                          className="group flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl cursor-pointer transition-all"
+                          style={{
+                            background: theme.cardBg,
+                            border: `1px solid ${
+                              dragOverId === task.id
+                                ? theme.accent
+                                : task.pinned
+                                ? theme.accent
+                                : theme.border
+                            }`,
+                            opacity: dragTaskId === task.id ? 0.5 : 1,
+                          }}
                         >
-                          <Pencil className="w-3.5 h-3.5" />
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {!isMobile && (
+                              <GripVertical className="w-3.5 h-3.5 opacity-30 group-hover:opacity-75 cursor-grab shrink-0" />
+                            )}
+                            <div
+                              className="w-4 h-4 rounded-[5px] border flex items-center justify-center shrink-0 transition-all"
+                              style={{
+                                borderColor: theme.mutedText,
+                                background: 'transparent',
+                              }}
+                            />
+                            <span className="text-xs md:text-[13px] truncate">{task.title}</span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {(task.dueDate || task.dueTime) && (
+                              <span
+                                className="text-[11px] px-2 py-0.5 rounded-md flex items-center gap-1"
+                                style={{
+                                  background: theme.inputBg,
+                                  border: `1px solid ${theme.border}`,
+                                  color: theme.accent,
+                                }}
+                              >
+                                <Bell className="w-2.5 h-2.5" />
+                                <span>{[task.dueDate, task.dueTime].filter(Boolean).join(' • ')}</span>
+                              </span>
+                            )}
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                sfx.playClick();
+                                onTogglePin(task.id);
+                              }}
+                              className={`p-1 rounded transition-opacity ${
+                                task.pinned
+                                  ? 'opacity-100'
+                                  : 'opacity-70 md:opacity-0 md:group-hover:opacity-80 hover:opacity-100'
+                              }`}
+                              style={{ color: task.pinned ? theme.accent : theme.mutedText }}
+                              title={task.pinned ? 'Unpin from top' : 'Pin to top'}
+                            >
+                              <Star className={`w-3.5 h-3.5 ${task.pinned ? 'fill-current' : ''}`} />
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                startEditTask(task);
+                              }}
+                              className="p-1 rounded opacity-80 md:opacity-0 md:group-hover:opacity-80 hover:opacity-100"
+                              title="Edit"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                sfx.playClick();
+                                onDeleteTask(task.id);
+                              }}
+                              className="p-1 rounded text-rose-400 opacity-80 md:opacity-0 md:group-hover:opacity-90 hover:opacity-100"
+                              title="Delete"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Collapsible Completed Section */}
+                  {completedTasks.length > 0 && (
+                    <div className="pt-3 border-t space-y-1.5" style={{ borderColor: theme.border }}>
+                      <div className="flex items-center justify-between text-xs px-1">
+                        <button
+                          onClick={() => {
+                            sfx.playClick();
+                            setCompletedExpanded(!completedExpanded);
+                          }}
+                          className="flex items-center gap-1.5 font-semibold opacity-80 hover:opacity-100"
+                        >
+                          {completedExpanded ? (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          )}
+                          <span>Completed ({completedTasks.length})</span>
                         </button>
                         <button
-                          onClick={(e) => {
-                            e.stopPropagation();
+                          onClick={() => {
                             sfx.playClick();
-                            onDeleteTask(task.id);
+                            onClearCompleted(activeTab);
                           }}
-                          className="opacity-0 group-hover:opacity-100 p-1 rounded text-rose-400"
-                          title="Delete"
+                          className="text-[11px] font-medium text-rose-400 hover:underline"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          Clear Completed
                         </button>
                       </div>
+
+                      {completedExpanded && (
+                        <div className="space-y-1">
+                          {completedTasks.map((task) => (
+                            <div
+                              key={task.id}
+                              onClick={() => {
+                                sfx.playClick();
+                                onToggleTask(task.id);
+                              }}
+                              className="group flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl cursor-pointer opacity-70 hover:opacity-90 transition-all"
+                              style={{
+                                background: theme.cardBg,
+                                border: `1px solid ${theme.border}`,
+                              }}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div
+                                  className="w-4 h-4 rounded-[5px] border flex items-center justify-center shrink-0"
+                                  style={{
+                                    borderColor: '#10B981',
+                                    background: '#10B981',
+                                    color: '#09090B',
+                                  }}
+                                >
+                                  <Check className="w-3 h-3 stroke-[3]" />
+                                </div>
+                                <span className="text-xs truncate line-through">{task.title}</span>
+                              </div>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  sfx.playClick();
+                                  onDeleteTask(task.id);
+                                }}
+                                className="p-1 rounded text-rose-400 opacity-80 md:opacity-0 md:group-hover:opacity-100"
+                                title="Delete"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  );
-                })
+                  )}
+                </>
               )}
             </div>
           </>

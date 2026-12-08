@@ -1,27 +1,32 @@
 import React, { useState, useRef, useLayoutEffect, useEffect } from 'react';
 import {
+  Bell,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clock,
   Maximize2,
+  Pencil,
   Pin,
   PinOff,
+  Star,
   X,
-  Bell,
 } from 'lucide-react';
 import type { DeckData, TaskItem, ThemeKey } from '../types';
 import { THEMES } from '../themes';
 import { DDeckLogo } from './common/DDeckLogo';
 import { ThreeAmbientCanvas } from './ThreeAmbientCanvas';
 import { setWidgetCompactHeight } from '../services/platform';
+import { detectOptionalTime, formatLocalDate } from '../services/storage';
 import { sfx } from '../services/audio';
 
 interface WidgetViewProps {
   data: DeckData;
   quickCaptureTrigger?: number;
-  onAddTask: (listId: string, title: string) => void;
+  onAddTask: (listId: string, title: string, dueDate?: string, dueTime?: string) => void;
+  onUpdateTask: (task: TaskItem) => void;
   onToggleTask: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
   onExpandToApp: () => void;
@@ -37,6 +42,7 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
   data,
   quickCaptureTrigger = 0,
   onAddTask,
+  onUpdateTask,
   onToggleTask,
   onDeleteTask,
   onExpandToApp,
@@ -51,6 +57,10 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
   const [selectedListId, setSelectedListId] = useState<string>(initialList);
   const [quickInput, setQuickInput] = useState('');
   const [page, setPage] = useState(0);
+  const [pendingOnly, setPendingOnly] = useState(true);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editTime, setEditTime] = useState('');
 
   const containerRef = useRef<HTMLDivElement>(null);
   const quickInputRef = useRef<HTMLInputElement>(null);
@@ -71,11 +81,17 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
     }
   }, [quickCaptureTrigger]);
 
-  // Resolve current slice — strict max 3 visible items so desktop stays compact
-  const filteredTasks: TaskItem[] =
+  const detectedSmartTime = detectOptionalTime(quickInput);
+
+  // Resolve current slice — pinned first, optional Pending-Only filter, strict max 3 visible items
+  const listTasks: TaskItem[] = (
     selectedListId === '__reminders'
       ? data.tasks.filter((t) => t.dueTime || t.dueDate)
-      : data.tasks.filter((t) => t.listId === selectedListId);
+      : data.tasks.filter((t) => t.listId === selectedListId)
+  ).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+
+  const pendingCount = listTasks.filter((t) => !t.completed).length;
+  const filteredTasks = pendingOnly ? listTasks.filter((t) => !t.completed) : listTasks;
 
   const totalPages = Math.max(1, Math.ceil(filteredTasks.length / ITEMS_PER_PAGE));
   const safePage = Math.min(page, totalPages - 1);
@@ -98,16 +114,46 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
     const ro = new ResizeObserver(sync);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [collapsed, visibleSlice.length, selectedListId]);
+  }, [collapsed, visibleSlice.length, selectedListId, editingTaskId, pendingOnly, Boolean(detectedSmartTime)]);
 
-  const handleQuickSubmit = (e: React.FormEvent) => {
+  const handleQuickSubmit = (e: React.FormEvent, attachTime?: string) => {
     e.preventDefault();
     if (!quickInput.trim()) return;
     const targetList = selectedListId === '__reminders' ? data.lists[0]?.id || 'inbox' : selectedListId;
     sfx.playClick();
-    onAddTask(targetList, quickInput.trim());
+    if (attachTime) {
+      onAddTask(targetList, quickInput.trim(), formatLocalDate(new Date()), attachTime);
+    } else {
+      onAddTask(targetList, quickInput.trim());
+    }
     setQuickInput('');
     setPage(0);
+  };
+
+  const startInlineEdit = (task: TaskItem, e: React.MouseEvent) => {
+    e.stopPropagation();
+    sfx.playClick();
+    setEditingTaskId(task.id);
+    setEditTitle(task.title);
+    setEditTime(task.dueTime || '');
+  };
+
+  const saveInlineEdit = (task: TaskItem) => {
+    if (!editTitle.trim()) {
+      setEditingTaskId(null);
+      return;
+    }
+    sfx.playClick();
+    const hasTime = Boolean(editTime);
+    onUpdateTask({
+      ...task,
+      title: editTitle.trim(),
+      dueDate: task.dueDate || (hasTime ? formatLocalDate(new Date()) : undefined),
+      dueTime: editTime || undefined,
+      reminderEnabled: Boolean(task.dueDate || hasTime),
+      reminderStages: {},
+    });
+    setEditingTaskId(null);
   };
 
   return (
@@ -162,6 +208,23 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
           <button
             onClick={() => {
               sfx.playClick();
+              setPendingOnly(!pendingOnly);
+              setPage(0);
+            }}
+            className="px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-colors mr-0.5"
+            style={{
+              background: pendingOnly ? theme.accent : 'transparent',
+              color: pendingOnly ? theme.accentText : theme.mutedText,
+              borderColor: theme.border,
+            }}
+            title={pendingOnly ? 'Showing pending only (click for All)' : 'Showing all items'}
+          >
+            {pendingOnly ? `${pendingCount}` : 'All'}
+          </button>
+
+          <button
+            onClick={() => {
+              sfx.playClick();
               onToggleAlwaysOnTop();
             }}
             className="p-1 rounded-md transition-opacity opacity-75 hover:opacity-100"
@@ -212,8 +275,8 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
       {/* Ultra-Compact Body (Hidden when collapsed into 38px bar) */}
       {!collapsed && (
         <div className="relative z-10 p-2.5 space-y-2">
-          {/* 1-Line Quick Add */}
-          <form onSubmit={handleQuickSubmit}>
+          {/* 1-Line Quick Add + Optional Smart Time Chip */}
+          <form onSubmit={(e) => handleQuickSubmit(e)} className="space-y-1">
             <input
               ref={quickInputRef}
               type="text"
@@ -227,67 +290,143 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
                 border: `1px solid ${theme.border}`,
               }}
             />
+            {detectedSmartTime && (
+              <button
+                type="button"
+                onClick={(e) => handleQuickSubmit(e, detectedSmartTime)}
+                className="w-full px-2 py-1 rounded-md text-[10px] font-semibold flex items-center justify-center gap-1 border"
+                style={{
+                  background: theme.cardBg,
+                  borderColor: theme.accent,
+                  color: theme.accent,
+                }}
+              >
+                <Clock className="w-2.5 h-2.5" />
+                <span>Add with {detectedSmartTime} reminder</span>
+              </button>
+            )}
           </form>
 
           {/* Max 3-Item Slice */}
           {visibleSlice.length === 0 ? (
             <div className="py-2 text-center text-[11px]" style={{ color: theme.mutedText }}>
-              Empty list — type above to add
+              {pendingOnly && listTasks.length > 0
+                ? 'All done — switch filter to see completed'
+                : 'Empty list — type above to add'}
             </div>
           ) : (
             <div className="space-y-1">
-              {visibleSlice.map((task) => (
-                <div
-                  key={task.id}
-                  onClick={() => {
-                    if (!task.completed) sfx.playComplete();
-                    else sfx.playClick();
-                    onToggleTask(task.id);
-                  }}
-                  className="group flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition-all"
-                  style={{
-                    background: theme.cardBg,
-                    border: `1px solid ${theme.border}`,
-                  }}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
+              {visibleSlice.map((task) => {
+                if (editingTaskId === task.id) {
+                  return (
                     <div
-                      className="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center shrink-0 transition-all"
-                      style={{
-                        borderColor: task.completed ? '#10B981' : theme.mutedText,
-                        background: task.completed ? '#10B981' : 'transparent',
-                        color: '#09090B',
-                      }}
+                      key={task.id}
+                      onClick={(e) => e.stopPropagation()}
+                      className="p-2 rounded-lg space-y-1.5"
+                      style={{ background: theme.cardBg, border: `1px solid ${theme.accent}` }}
                     >
-                      {task.completed && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                      <input
+                        type="text"
+                        value={editTitle}
+                        onChange={(e) => setEditTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') saveInlineEdit(task);
+                          if (e.key === 'Escape') setEditingTaskId(null);
+                        }}
+                        autoFocus
+                        className="w-full px-2 py-1 rounded text-[11px] focus:outline-none"
+                        style={{ background: theme.inputBg, color: theme.text, border: `1px solid ${theme.border}` }}
+                      />
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="time"
+                          value={editTime}
+                          onChange={(e) => setEditTime(e.target.value)}
+                          className="px-1.5 py-0.5 rounded text-[10px]"
+                          style={{ background: theme.inputBg, color: theme.text, border: `1px solid ${theme.border}` }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setEditingTaskId(null)}
+                          className="ml-auto px-1.5 py-0.5 text-[10px] opacity-70"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => saveInlineEdit(task)}
+                          className="px-2 py-0.5 rounded text-[10px] font-semibold"
+                          style={{ background: theme.accent, color: theme.accentText }}
+                        >
+                          Save
+                        </button>
+                      </div>
                     </div>
-                    <span
-                      className={`text-xs truncate ${
-                        task.completed ? 'line-through opacity-45' : ''
-                      }`}
-                    >
-                      {task.title}
-                    </span>
-                  </div>
+                  );
+                }
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    {(task.dueTime || task.dueDate) && (
-                      <Bell className="w-2.5 h-2.5" style={{ color: theme.accent }} />
-                    )}
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        sfx.playClick();
-                        onDeleteTask(task.id);
-                      }}
-                      className="opacity-0 group-hover:opacity-100 p-0.5 text-rose-400"
-                      title="Delete"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
+                return (
+                  <div
+                    key={task.id}
+                    onDoubleClick={(e) => startInlineEdit(task, e)}
+                    onClick={() => {
+                      if (!task.completed) sfx.playComplete();
+                      else sfx.playClick();
+                      onToggleTask(task.id);
+                    }}
+                    className="group flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition-all"
+                    style={{
+                      background: theme.cardBg,
+                      border: `1px solid ${task.pinned ? theme.accent : theme.border}`,
+                    }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div
+                        className="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center shrink-0 transition-all"
+                        style={{
+                          borderColor: task.completed ? '#10B981' : theme.mutedText,
+                          background: task.completed ? '#10B981' : 'transparent',
+                          color: '#09090B',
+                        }}
+                      >
+                        {task.completed && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                      </div>
+                      {task.pinned && <Star className="w-2.5 h-2.5 shrink-0 fill-current" style={{ color: theme.accent }} />}
+                      <span
+                        className={`text-xs truncate ${
+                          task.completed ? 'line-through opacity-45' : ''
+                        }`}
+                      >
+                        {task.title}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {(task.dueTime || task.dueDate) && (
+                        <Bell className="w-2.5 h-2.5" style={{ color: theme.accent }} />
+                      )}
+                      <button
+                        onClick={(e) => startInlineEdit(task, e)}
+                        className="opacity-0 group-hover:opacity-100 p-0.5 opacity-70 hover:opacity-100"
+                        title="Quick edit"
+                      >
+                        <Pencil className="w-2.5 h-2.5" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          sfx.playClick();
+                          onDeleteTask(task.id);
+                        }}
+                        className="opacity-0 group-hover:opacity-100 p-0.5 text-rose-400"
+                        title="Delete"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

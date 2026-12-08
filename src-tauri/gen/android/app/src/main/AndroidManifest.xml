@@ -13,6 +13,7 @@
 
     <application
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:theme="@style/Theme.d_deck"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
@@ -38,10 +39,25 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.codeandchaos.ddeck.WIDGET_TOGGLE_TASK" />
+                <action android:name="com.codeandchaos.ddeck.WIDGET_PREV_LIST" />
+                <action android:name="com.codeandchaos.ddeck.WIDGET_NEXT_LIST" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/ddeck_widget_info" />
+        </receiver>
+
+        <!-- Background Alarm & Notification Action Receiver -->
+        <receiver
+            android:name=".DDeckAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.codeandchaos.ddeck.ALARM_FIRE" />
+                <action android:name="com.codeandchaos.ddeck.ALARM_DONE_TASK" />
+                <action android:name="com.codeandchaos.ddeck.ALARM_SNOOZE_TASK" />
+            </intent-filter>
         </receiver>
 
         <provider

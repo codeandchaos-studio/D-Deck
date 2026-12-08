@@ -1,9 +1,57 @@
 import type { DeckData, AppSettings, TaskList, TaskItem } from '../types';
-import { loadDeckFromNative, saveDeckToNative } from './platform';
+import { isAndroidDevice, loadDeckFromNative, saveDeckToNative } from './platform';
 
 const STORAGE_KEY = 'd_deck_data';
 const LEGACY_STORAGE_KEYS = ['d_deck_v3_data'];
 export const CURRENT_SCHEMA_VERSION = 3;
+
+export function formatLocalDate(d: Date = new Date()): string {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function detectOptionalTime(text: string): string | null {
+  const colonMatch = text.match(/\b(\d{1,2}):([0-5]\d)\s*(am|pm)?\b/i);
+  if (colonMatch) {
+    let hh = parseInt(colonMatch[1], 10);
+    const mm = parseInt(colonMatch[2], 10);
+    const meridiem = (colonMatch[3] || '').toLowerCase();
+    if (meridiem === 'pm' && hh < 12) hh += 12;
+    if (meridiem === 'am' && hh === 12) hh = 0;
+    if (hh >= 0 && hh <= 23) {
+      return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    }
+  }
+  const amPmMatch = text.match(/\b(1[0-2]|[1-9])\s*(am|pm)\b/i);
+  if (amPmMatch) {
+    let hh = parseInt(amPmMatch[1], 10);
+    const meridiem = amPmMatch[2].toLowerCase();
+    if (meridiem === 'pm' && hh < 12) hh += 12;
+    if (meridiem === 'am' && hh === 12) hh = 0;
+    return `${String(hh).padStart(2, '0')}:00`;
+  }
+  return null;
+}
+
+function syncAndroidWidgetBridge(data: DeckData): void {
+  if (!isAndroidDevice()) return;
+  try {
+    const bridge = (window as unknown as {
+      DDeckAndroid?: { syncWidgetAndAlarms?: (json: string) => void };
+    }).DDeckAndroid;
+    if (bridge?.syncWidgetAndAlarms) {
+      const payload = {
+        theme: data.settings.theme,
+        snoozeMinutes: data.settings.snoozeMinutes ?? 10,
+        lists: data.lists,
+        tasks: data.tasks,
+      };
+      bridge.syncWidgetAndAlarms(JSON.stringify(payload));
+    }
+  } catch {}
+}
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'obsidian',
@@ -148,6 +196,7 @@ export async function loadDeckData(): Promise<DeckData> {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
     } catch {}
+    syncAndroidWidgetBridge(clean);
     return clean;
   }
 
@@ -157,11 +206,13 @@ export async function loadDeckData(): Promise<DeckData> {
       if (raw) {
         const clean = sanitizeData(JSON.parse(raw));
         localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+        syncAndroidWidgetBridge(clean);
         return clean;
       }
     } catch {}
   }
 
+  syncAndroidWidgetBridge(DEFAULT_DATA);
   return DEFAULT_DATA;
 }
 
@@ -169,7 +220,9 @@ export async function saveDeckData(data: DeckData): Promise<void> {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch {}
+  syncAndroidWidgetBridge(data);
   await saveDeckToNative(data);
+  syncAndroidWidgetBridge(data);
 }
 
 export function exportDataAsJSON(data: DeckData): void {

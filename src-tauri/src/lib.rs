@@ -58,6 +58,10 @@ pub struct TaskItem {
     pub title: String,
     pub notes: Option<String>,
     pub completed: bool,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+    #[serde(default)]
+    pub order: Option<i64>,
     pub created_at: String,
     pub completed_at: Option<String>,
     pub due_date: Option<String>,
@@ -406,6 +410,8 @@ fn parse_legacy_v2_json(raw: &str) -> Option<DeckData> {
                 title,
                 notes,
                 completed,
+                pinned: None,
+                order: None,
                 created_at,
                 completed_at,
                 due_date,
@@ -1329,6 +1335,172 @@ fn request_android_alarm_permission() -> bool {
 }
 
 #[cfg(target_os = "windows")]
+fn ensure_ddeck_protocol_registered() {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    if let Ok(exe_path) = env::current_exe() {
+        let exe = exe_path.to_string_lossy().to_string();
+        let cmd_val = format!("\"{}\" \"%1\"", exe);
+        let _ = Command::new("reg")
+            .args([
+                "add",
+                "HKCU\\Software\\Classes\\ddeck",
+                "/ve",
+                "/t",
+                "REG_SZ",
+                "/d",
+                "URL:D-Deck Action",
+                "/f",
+            ])
+            .creation_flags(0x08000000)
+            .output();
+        let _ = Command::new("reg")
+            .args([
+                "add",
+                "HKCU\\Software\\Classes\\ddeck",
+                "/v",
+                "URL Protocol",
+                "/t",
+                "REG_SZ",
+                "/d",
+                "",
+                "/f",
+            ])
+            .creation_flags(0x08000000)
+            .output();
+        let _ = Command::new("reg")
+            .args([
+                "add",
+                "HKCU\\Software\\Classes\\ddeck\\shell\\open\\command",
+                "/ve",
+                "/t",
+                "REG_SZ",
+                "/d",
+                &cmd_val,
+                "/f",
+            ])
+            .creation_flags(0x08000000)
+            .output();
+    }
+}
+
+#[cfg(desktop)]
+fn handle_protocol_args(app: &AppHandle, args: &[String]) -> bool {
+    let Some(uri) = args.iter().find(|a| a.starts_with("ddeck://")) else {
+        return false;
+    };
+    let trimmed = uri.trim_start_matches("ddeck://").trim_end_matches('/');
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    if parts.len() < 2 {
+        return true;
+    }
+
+    let action = parts[0];
+    let task_id = parts[1];
+    if let Ok(mut data) = load_or_migrate_deck_data(app) {
+        let mut changed = false;
+        if action == "done" {
+            for t in &mut data.tasks {
+                if t.id == task_id {
+                    t.completed = true;
+                    t.completed_at = Some("2026-01-01T00:00:00.000Z".to_string());
+                    changed = true;
+                }
+            }
+        } else if action == "snooze" {
+            let mins: i64 = parts
+                .get(2)
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(data.settings.snooze_minutes as i64)
+                .max(1);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                use std::process::Command;
+                let script = format!(
+                    "$d = (Get-Date).AddMinutes({mins}); Write-Output ($d.ToString('yyyy-MM-dd') + '|' + $d.ToString('HH:mm'))"
+                );
+                if let Ok(out) = Command::new("powershell")
+                    .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+                    .creation_flags(0x08000000)
+                    .output()
+                {
+                    let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    let dt: Vec<&str> = txt.split('|').collect();
+                    if dt.len() == 2 {
+                        for t in &mut data.tasks {
+                            if t.id == task_id {
+                                t.due_date = Some(dt[0].to_string());
+                                t.due_time = Some(dt[1].to_string());
+                                t.reminder_enabled = Some(true);
+                                t.reminder_stages = Some(ReminderStages::default());
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if changed {
+            let _ = persist_deck_to_disk(app, &data);
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.emit("deck:data-reloaded", ());
+            }
+        }
+    }
+    true
+}
+
+#[tauri::command]
+fn send_windows_action_notification(
+    title: String,
+    body: String,
+    task_id: String,
+    snooze_minutes: u32,
+) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        ensure_ddeck_protocol_registered();
+        let esc = |s: &str| -> String {
+            s.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+                .replace('"', "&quot;")
+                .replace('\'', "&apos;")
+        };
+        let safe_title = esc(&title).replace('\'', "''");
+        let safe_body = esc(&body).replace('\'', "''");
+        let safe_id = esc(&task_id).replace('\'', "''");
+        let snooze = snooze_minutes.max(1);
+
+        std::thread::spawn(move || {
+            let script = format!(
+                "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
+                 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; \
+                 $xml = '<toast><visual><binding template=\"ToastGeneric\"><text>{safe_title}</text><text>{safe_body}</text></binding></visual><actions><action content=\"Mark Done\" activationType=\"protocol\" arguments=\"ddeck://done/{safe_id}\" /><action content=\"+{snooze}m Snooze\" activationType=\"protocol\" arguments=\"ddeck://snooze/{safe_id}/{snooze}\" /></actions></toast>'; \
+                 $doc = New-Object Windows.Data.Xml.Dom.XmlDocument; \
+                 $doc.LoadXml($xml); \
+                 $toast = New-Object Windows.UI.Notifications.ToastNotification $doc; \
+                 $appId = '{{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}}\\WindowsPowerShell\\v1.0\\powershell.exe'; \
+                 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast)"
+            );
+            let _ = Command::new("powershell")
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+                .creation_flags(0x08000000)
+                .output();
+        });
+        return true;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (title, body, task_id, snooze_minutes);
+        false
+    }
+}
+
+#[cfg(target_os = "windows")]
 mod win_focus {
     use std::ffi::c_void;
 
@@ -1488,8 +1660,9 @@ fn handle_shortcut_action(app: &AppHandle, action: &str, shared: &Arc<Mutex<Runt
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let launch_mode = detect_launch_mode();
+    let _launch_mode = detect_launch_mode();
 
+    #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
@@ -1506,8 +1679,11 @@ pub fn run() {
 
         builder = builder.manage(SharedRuntimeState(shared_state.clone()));
 
-        if launch_mode != "install" && launch_mode != "uninstall" {
-            builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        if _launch_mode != "install" && _launch_mode != "uninstall" {
+            builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+                if handle_protocol_args(app, &argv) {
+                    return;
+                }
                 // Another shortcut/process launch focuses the existing Windows App cleanly
                 apply_window_mode_internal(app, "app", true);
             }));
@@ -1602,6 +1778,11 @@ pub fn run() {
                     }
                     return Ok(());
                 }
+
+                let startup_args: Vec<String> = env::args().collect();
+                let _ = handle_protocol_args(app.handle(), &startup_args);
+                #[cfg(target_os = "windows")]
+                ensure_ddeck_protocol_registered();
 
                 let loaded = load_or_migrate_deck_data(app.handle()).unwrap_or_default();
                 if let Ok(mut st) = shared_state.lock() {
@@ -1779,7 +1960,8 @@ pub fn run() {
             hide_to_tray,
             set_startup_on_boot,
             pin_android_widget,
-            request_android_alarm_permission
+            request_android_alarm_permission,
+            send_windows_action_notification
         ])
         .run(tauri::generate_context!())
         .expect("error while running D-Deck");
