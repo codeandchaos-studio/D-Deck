@@ -1,4 +1,4 @@
-import type { DeckData, AppSettings, TaskList, TaskItem } from '../types';
+import type { DeckData, AppSettings, TaskList, TaskItem, NoteItem } from '../types';
 import { isAndroidDevice, loadDeckFromNative, saveDeckToNative } from './platform';
 
 const STORAGE_KEY = 'd_deck_data';
@@ -77,6 +77,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   shortcutSwitchMode: 'CommandOrControl+Shift+E',
   shortcutQuickCapture: 'CommandOrControl+Shift+N',
   autoBackupOnUpdate: true,
+  lowPowerMode: false,
 };
 
 // Strictly zero dummy or generic sample tasks — starts clean with Quick Tasks list ready
@@ -91,6 +92,7 @@ export const DEFAULT_DATA: DeckData = {
     },
   ],
   tasks: [],
+  notes: [],
   settings: DEFAULT_SETTINGS,
 };
 
@@ -156,12 +158,23 @@ export function sanitizeData(raw: Partial<DeckData> | Record<string, unknown> | 
     lists = Array.from(listMap.values());
   }
 
+  const notes: NoteItem[] = Array.isArray(obj.notes)
+    ? (obj.notes as NoteItem[]).map((n, idx) => ({
+        id: n.id || `note-${Date.now()}-${idx}`,
+        title: n.title || 'Untitled Note',
+        body: n.body || '',
+        tag: n.tag || '#general',
+        colorIndex: typeof n.colorIndex === 'number' ? n.colorIndex : idx % 3,
+        createdAt: n.createdAt || new Date().toISOString(),
+      }))
+    : [];
+
   const rawSettings = (obj.settings || {}) as Partial<AppSettings>;
   const settings: AppSettings = {
     ...DEFAULT_SETTINGS,
     ...rawSettings,
   };
-  return { schemaVersion: CURRENT_SCHEMA_VERSION, lists, tasks, settings };
+  return { schemaVersion: CURRENT_SCHEMA_VERSION, lists, tasks, notes, settings };
 }
 
 export function mergeDeckData(base: DeckData, incoming: DeckData): DeckData {
@@ -181,10 +194,19 @@ export function mergeDeckData(base: DeckData, incoming: DeckData): DeckData {
       mergedTasks.push(t);
     }
   }
+  const noteIds = new Set((base.notes || []).map((n) => n.id));
+  const mergedNotes = [...(base.notes || [])];
+  for (const n of incoming.notes || []) {
+    if (!noteIds.has(n.id)) {
+      noteIds.add(n.id);
+      mergedNotes.push(n);
+    }
+  }
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     lists: mergedLists,
     tasks: mergedTasks,
+    notes: mergedNotes,
     settings: base.settings,
   };
 }

@@ -114,8 +114,14 @@ function buildPlainLanguageHighlights(commits, customNotes) {
   if (/\b(quiet|volume|snooze)\b/.test(joined)) {
     lines.add('Added master chime volume control, Quiet Hours (Do Not Disturb), and customizable snooze intervals.');
   }
-  if (/\b(rebuild|ui|theme|themes|design)\b/.test(joined)) {
-    lines.add('Brand new, clean look for both Windows and Android, with 12 themes you can switch anytime.');
+  if (/\b(notes|deck|swipe|tag)\b/.test(joined)) {
+    lines.add('Added a fast swipeable Notes Deck for saving quick ideas, reminders, and color-coded note cards right alongside your lists.');
+  }
+  if (/\b(ram|cpu|memory|power|battery|background|lightweight)\b/.test(joined)) {
+    lines.add('Reduced idle Windows background memory and CPU usage so D-Deck stays fast and light while tucked in your system tray.');
+  }
+  if (/\b(rebuild|ui|theme|themes|design|lime|flutter)\b/.test(joined)) {
+    lines.add('Refreshed look for both Windows and Android, plus the new Studio Lime theme alongside all 12 classic styles.');
   }
   if (/\b(list|lists|movie|movies|task|simple)\b/.test(joined)) {
     lines.add('Easy lists for Movies, Books, Shopping, or daily tasks — just type an item and tick it off. No need to add a date or timer unless you want a reminder.');

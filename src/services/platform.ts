@@ -28,6 +28,34 @@ export async function getLaunchMode(): Promise<LaunchMode> {
   }
 }
 
+export async function getInitialViewMode(fallback: ViewMode): Promise<ViewMode> {
+  if (!isTauriRuntime() || isAndroidDevice()) return 'app';
+  try {
+    const mode = await invoke<string>('get_initial_view_mode');
+    return mode === 'widget' ? 'widget' : 'app';
+  } catch {
+    return fallback;
+  }
+}
+
+export async function claimAutoUpdateCheck(): Promise<boolean> {
+  if (!isTauriRuntime() || isAndroidDevice()) return true;
+  try {
+    return await invoke<boolean>('claim_auto_update_check');
+  } catch {
+    return true;
+  }
+}
+
+export async function consumePendingQuickCapture(): Promise<boolean> {
+  if (!isTauriRuntime() || isAndroidDevice()) return false;
+  try {
+    return await invoke<boolean>('consume_pending_quick_capture');
+  } catch {
+    return false;
+  }
+}
+
 export async function runCustomInstall(
   createDesktopShortcut: boolean,
   startupOnBoot: boolean

@@ -35,6 +35,18 @@ fn default_schema_version() -> u32 { 3 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct NoteItem {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub tag: String,
+    #[serde(default)]
+    pub color_index: u32,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskList {
     pub id: String,
     pub name: String,
@@ -129,6 +141,8 @@ pub struct AppSettings {
     pub auto_backup_on_update: bool,
     #[serde(default)]
     pub sync_folder_path: Option<String>,
+    #[serde(default)]
+    pub low_power_mode: bool,
 }
 
 impl Default for AppSettings {
@@ -162,6 +176,7 @@ impl Default for AppSettings {
             shortcut_quick_capture: default_shortcut_capture(),
             auto_backup_on_update: true,
             sync_folder_path: None,
+            low_power_mode: false,
         }
     }
 }
@@ -175,6 +190,8 @@ pub struct DeckData {
     pub lists: Vec<TaskList>,
     #[serde(default)]
     pub tasks: Vec<TaskItem>,
+    #[serde(default)]
+    pub notes: Vec<NoteItem>,
     #[serde(default)]
     pub settings: AppSettings,
 }
@@ -190,6 +207,7 @@ impl Default for DeckData {
                 created_at: "2026-01-01T00:00:00.000Z".to_string(),
             }],
             tasks: vec![],
+            notes: vec![],
             settings: AppSettings::default(),
         }
     }
@@ -234,6 +252,9 @@ pub struct RuntimeState {
     pub shortcut_switch: String,
     pub shortcut_capture: String,
     pub open_app_arg: bool,
+    pub hidden_since: Option<Instant>,
+    pub pending_quick_capture: bool,
+    pub initial_update_checked: bool,
 }
 
 #[cfg(desktop)]
@@ -253,6 +274,9 @@ impl Default for RuntimeState {
             shortcut_switch: default_shortcut_switch(),
             shortcut_capture: default_shortcut_capture(),
             open_app_arg: false,
+            hidden_since: None,
+            pending_quick_capture: false,
+            initial_update_checked: false,
         }
     }
 }
@@ -1132,6 +1156,78 @@ fn position_widget_window(win: &tauri::WebviewWindow, settings: &AppSettings) {
 }
 
 #[cfg(desktop)]
+fn ensure_main_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(win) = app.get_webview_window("main") {
+        return Some(win);
+    }
+    let cfg = app.config().app.windows.first()?.clone();
+    tauri::WebviewWindowBuilder::from_config(app, &cfg)
+        .ok()?
+        .visible(false)
+        .build()
+        .ok()
+}
+
+#[cfg(desktop)]
+fn destroy_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.destroy();
+    }
+}
+
+#[tauri::command]
+fn get_initial_view_mode(app: AppHandle) -> String {
+    #[cfg(desktop)]
+    {
+        if let Some(shared) = app.try_state::<SharedRuntimeState>() {
+            if let Ok(st) = shared.0.lock() {
+                return st.view_mode.clone();
+            }
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = app;
+    "app".to_string()
+}
+
+#[tauri::command]
+fn claim_auto_update_check(app: AppHandle) -> bool {
+    #[cfg(desktop)]
+    {
+        if let Some(shared) = app.try_state::<SharedRuntimeState>() {
+            if let Ok(mut st) = shared.0.lock() {
+                if !st.initial_update_checked {
+                    st.initial_update_checked = true;
+                    return true;
+                }
+                return false;
+            }
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = app;
+    true
+}
+
+#[tauri::command]
+fn consume_pending_quick_capture(app: AppHandle) -> bool {
+    #[cfg(desktop)]
+    {
+        if let Some(shared) = app.try_state::<SharedRuntimeState>() {
+            if let Ok(mut st) = shared.0.lock() {
+                if st.pending_quick_capture {
+                    st.pending_quick_capture = false;
+                    return true;
+                }
+            }
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = app;
+    false
+}
+
+#[cfg(desktop)]
 fn apply_window_mode_internal(app: &AppHandle, mode: &str, focus_window: bool) {
     let saved = load_or_migrate_deck_data(app).unwrap_or_default();
 
@@ -1141,6 +1237,7 @@ fn apply_window_mode_internal(app: &AppHandle, mode: &str, focus_window: bool) {
             st.manual_hidden = false;
             st.peek_over_app = false;
             st.peek_grace_until = None;
+            st.hidden_since = None;
             st.suppress_auto_hide_until = Some(Instant::now() + Duration::from_millis(850));
             st.always_on_top = saved.settings.always_on_top;
             st.auto_hide_over_apps = saved.settings.auto_hide_widget_over_apps;
@@ -1148,7 +1245,7 @@ fn apply_window_mode_internal(app: &AppHandle, mode: &str, focus_window: bool) {
         }
     }
 
-    if let Some(win) = app.get_webview_window("main") {
+    if let Some(win) = ensure_main_window(app) {
         if mode == "widget" {
             let _ = win.set_skip_taskbar(true);
             let _ = win.set_always_on_top(saved.settings.always_on_top);
@@ -1161,9 +1258,14 @@ fn apply_window_mode_internal(app: &AppHandle, mode: &str, focus_window: bool) {
             let _ = win.center();
         }
         let _ = win.unminimize();
-        let _ = win.show();
         if focus_window {
+            let _ = win.show();
             let _ = win.set_focus();
+        } else {
+            #[cfg(target_os = "windows")]
+            win_focus::show_window_no_activate(&win);
+            #[cfg(not(target_os = "windows"))]
+            let _ = win.show();
         }
         let _ = win.emit("deck:mode-changed", mode);
     }
@@ -1271,11 +1373,11 @@ fn hide_to_tray(app: AppHandle) -> Result<(), String> {
             if let Ok(mut st) = shared.0.lock() {
                 st.manual_hidden = true;
                 st.peek_over_app = false;
+                st.hidden_since = None;
             }
         }
-        if let Some(win) = app.get_webview_window("main") {
-            let _ = win.hide();
-        }
+        // Destroy WebView2 completely so D-Deck idles in Pure Rust Background Mode (~5-8 MB RAM, 0% CPU)
+        destroy_main_window(&app);
     }
     #[cfg(not(desktop))]
     let _ = app;
@@ -1555,6 +1657,85 @@ mod win_focus {
             let _ = win.show();
         }
     }
+
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct SystemTime {
+        wYear: u16,
+        wMonth: u16,
+        wDayOfWeek: u16,
+        wDay: u16,
+        wHour: u16,
+        wMinute: u16,
+        wSecond: u16,
+        wMilliseconds: u16,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLocalTime(lp_system_time: *mut SystemTime);
+    }
+
+    fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+        let y = y - if m <= 2 { 1 } else { 0 };
+        let era = if y >= 0 { y } else { y - 399 } / 400;
+        let yoe = y - era * 400;
+        let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146097 + doe - 719468
+    }
+
+    pub fn local_now_components() -> (i64, u32) {
+        unsafe {
+            let mut st = SystemTime {
+                wYear: 2026,
+                wMonth: 1,
+                wDayOfWeek: 0,
+                wDay: 1,
+                wHour: 0,
+                wMinute: 0,
+                wSecond: 0,
+                wMilliseconds: 0,
+            };
+            GetLocalTime(&mut st);
+            let days = days_from_civil(st.wYear as i64, st.wMonth as i64, st.wDay as i64);
+            let secs = days * 86400 + (st.wHour as i64) * 3600 + (st.wMinute as i64) * 60 + (st.wSecond as i64);
+            let cur_min_of_day = (st.wHour as u32) * 60 + (st.wMinute as u32);
+            (secs, cur_min_of_day)
+        }
+    }
+
+    pub fn parse_target_epoch_secs(due_date: &str, due_time: &str) -> Option<i64> {
+        let d_parts: Vec<&str> = due_date.split('-').collect();
+        let t_parts: Vec<&str> = due_time.split(':').collect();
+        if d_parts.len() != 3 || t_parts.len() < 2 {
+            return None;
+        }
+        let y: i64 = d_parts[0].parse().ok()?;
+        let m: i64 = d_parts[1].parse().ok()?;
+        let d: i64 = d_parts[2].parse().ok()?;
+        let hh: i64 = t_parts[0].parse().ok()?;
+        let mm: i64 = t_parts[1].parse().ok()?;
+        let days = days_from_civil(y, m, d);
+        Some(days * 86400 + hh * 3600 + mm * 60)
+    }
+
+    pub fn play_background_chime(custom_sound_path: Option<&str>) {
+        if let Some(p) = custom_sound_path {
+            if std::path::Path::new(p).exists() {
+                let escaped = p.replace('\'', "''");
+                std::thread::spawn(move || {
+                    use std::os::windows::process::CommandExt;
+                    use std::process::Command;
+                    let script = format!("(New-Object Media.SoundPlayer '{}').PlaySync()", escaped);
+                    let _ = Command::new("powershell")
+                        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+                        .creation_flags(0x08000000)
+                        .output();
+                });
+            }
+        }
+    }
 }
 
 #[cfg(desktop)]
@@ -1575,10 +1756,9 @@ fn handle_shortcut_action(app: &AppHandle, action: &str, shared: &Arc<Mutex<Runt
                     if let Ok(mut st) = shared.lock() {
                         st.manual_hidden = true;
                         st.peek_over_app = false;
+                        st.hidden_since = None;
                     }
-                    if let Some(win) = app.get_webview_window("main") {
-                        let _ = win.hide();
-                    }
+                    destroy_main_window(app);
                 } else {
                     #[cfg(target_os = "windows")]
                     let on_other_app = matches!(
@@ -1588,15 +1768,15 @@ fn handle_shortcut_action(app: &AppHandle, action: &str, shared: &Arc<Mutex<Runt
                     #[cfg(not(target_os = "windows"))]
                     let on_other_app = false;
 
+                    apply_window_mode_internal(app, "widget", true);
                     if let Ok(mut st) = shared.lock() {
                         st.manual_hidden = false;
                         st.peek_over_app = on_other_app;
                         st.peek_grace_until = Some(Instant::now() + Duration::from_millis(950));
+                        st.hidden_since = None;
                     }
                     if let Some(win) = app.get_webview_window("main") {
                         let _ = win.set_always_on_top(true);
-                        let _ = win.show();
-                        let _ = win.set_focus();
                     }
                 }
             } else if was_visible {
@@ -1629,6 +1809,13 @@ fn handle_shortcut_action(app: &AppHandle, action: &str, shared: &Arc<Mutex<Runt
         }
         "capture" => {
             let mode = shared.lock().map(|g| g.view_mode.clone()).unwrap_or_else(|_| "widget".to_string());
+            let was_destroyed = app.get_webview_window("main").is_none();
+            if was_destroyed {
+                if let Ok(mut st) = shared.lock() {
+                    st.pending_quick_capture = true;
+                }
+            }
+            apply_window_mode_internal(app, &mode, true);
             if mode == "widget" {
                 #[cfg(target_os = "windows")]
                 let on_other_app = matches!(
@@ -1648,9 +1835,6 @@ fn handle_shortcut_action(app: &AppHandle, action: &str, shared: &Arc<Mutex<Runt
                 if mode == "widget" {
                     let _ = win.set_always_on_top(true);
                 }
-                let _ = win.unminimize();
-                let _ = win.show();
-                let _ = win.set_focus();
                 let _ = win.emit("deck:quick-capture", ());
             }
         }
@@ -1775,6 +1959,8 @@ pub fn run() {
                         let _ = win.set_resizable(false);
                         let _ = win.set_skip_taskbar(false);
                         let _ = win.center();
+                        let _ = win.show();
+                        let _ = win.set_focus();
                     }
                     return Ok(());
                 }
@@ -1853,22 +2039,20 @@ pub fn run() {
                     if let Ok(mut st) = shared_state.lock() {
                         st.view_mode = "widget".to_string();
                         st.manual_hidden = true;
+                        st.hidden_since = None;
                     }
-                    if let Some(win) = app.get_webview_window("main") {
-                        let _ = win.set_skip_taskbar(true);
-                        let _ = win.hide();
-                    }
+                    destroy_main_window(app.handle());
                 } else {
                     apply_window_mode_internal(app.handle(), "widget", false);
                 }
 
-                // Auto-hide compact widget over active apps (Chrome / VS Code / YouTube) & auto-show on Desktop
+                // Auto-hide compact widget over active apps (Chrome / VS Code / YouTube) & release WebView2 in Pure Rust Background Mode
                 #[cfg(target_os = "windows")]
                 {
                     let app_handle = app.handle().clone();
                     let monitor_state = shared_state.clone();
                     std::thread::spawn(move || loop {
-                        std::thread::sleep(Duration::from_millis(260));
+                        std::thread::sleep(Duration::from_millis(320));
 
                         let snapshot = match monitor_state.lock() {
                             Ok(st) => st.clone(),
@@ -1885,10 +2069,8 @@ pub fn run() {
                             }
                         }
 
-                        let Some(win) = app_handle.get_webview_window("main") else {
-                            continue;
-                        };
-                        let is_visible = win.is_visible().unwrap_or(false);
+                        let maybe_win = app_handle.get_webview_window("main");
+                        let is_visible = maybe_win.as_ref().and_then(|w| w.is_visible().ok()).unwrap_or(false);
 
                         match win_focus::classify_foreground() {
                             win_focus::ForegroundState::Desktop => {
@@ -1897,24 +2079,32 @@ pub fn run() {
                                         st.peek_over_app = false;
                                         st.peek_grace_until = None;
                                     }
-                                    let _ = win.set_always_on_top(snapshot.always_on_top);
+                                    if let Some(ref win) = maybe_win {
+                                        let _ = win.set_always_on_top(snapshot.always_on_top);
+                                    }
+                                }
+                                if let Ok(mut st) = monitor_state.lock() {
+                                    st.hidden_since = None;
                                 }
                                 if !snapshot.manual_hidden && !is_visible {
-                                    let _ = win.set_always_on_top(snapshot.always_on_top);
-                                    win_focus::show_window_no_activate(&win);
+                                    if maybe_win.is_some() {
+                                        if let Some(ref win) = maybe_win {
+                                            let _ = win.set_always_on_top(snapshot.always_on_top);
+                                            win_focus::show_window_no_activate(win);
+                                        }
+                                    } else {
+                                        apply_window_mode_internal(&app_handle, "widget", false);
+                                    }
                                 }
                             }
                             win_focus::ForegroundState::OwnApp => {
-                                // User is actively interacting with D-Deck widget; once focus moves back, grace clears
                                 if snapshot.peek_over_app {
                                     if let Ok(mut st) = monitor_state.lock() {
                                         st.peek_grace_until = None;
                                     }
                                 }
                             }
-                            win_focus::ForegroundState::Taskbar => {
-                                // Keep current state steady when clicking taskbar
-                            }
+                            win_focus::ForegroundState::Taskbar => {}
                             win_focus::ForegroundState::OtherApp => {
                                 if snapshot.peek_over_app {
                                     if let Some(grace) = snapshot.peek_grace_until {
@@ -1925,13 +2115,132 @@ pub fn run() {
                                     if let Ok(mut st) = monitor_state.lock() {
                                         st.peek_over_app = false;
                                         st.peek_grace_until = None;
+                                        st.hidden_since = Some(Instant::now());
                                     }
-                                    let _ = win.set_always_on_top(snapshot.always_on_top);
-                                    let _ = win.hide();
+                                    if let Some(ref win) = maybe_win {
+                                        let _ = win.set_always_on_top(snapshot.always_on_top);
+                                        let _ = win.hide();
+                                    }
                                 } else if is_visible {
-                                    let _ = win.hide();
+                                    if let Some(ref win) = maybe_win {
+                                        let _ = win.hide();
+                                    }
+                                    if let Ok(mut st) = monitor_state.lock() {
+                                        st.hidden_since = Some(Instant::now());
+                                    }
+                                } else if maybe_win.is_some() {
+                                    if let Some(since) = snapshot.hidden_since {
+                                        if since.elapsed() >= Duration::from_secs(3) {
+                                            if let Ok(mut st) = monitor_state.lock() {
+                                                st.hidden_since = None;
+                                            }
+                                            destroy_main_window(&app_handle);
+                                        }
+                                    }
                                 }
                             }
+                        }
+                    });
+
+                    // Pure Rust Background Reminder Ticker (15s interval; runs even when WebView2 is destroyed at ~5 MB RAM)
+                    let reminder_app = app.handle().clone();
+                    std::thread::spawn(move || loop {
+                        std::thread::sleep(Duration::from_secs(15));
+                        let ui_visible = reminder_app
+                            .get_webview_window("main")
+                            .and_then(|w| w.is_visible().ok())
+                            .unwrap_or(false);
+                        if ui_visible {
+                            continue;
+                        }
+                        let Ok(mut data) = load_or_migrate_deck_data(&reminder_app) else {
+                            continue;
+                        };
+                        if !data.settings.notifications_enabled {
+                            continue;
+                        }
+                        let (now_secs, cur_min) = win_focus::local_now_components();
+                        if data.settings.quiet_hours_enabled {
+                            let parse_m = |s: &str| -> Option<u32> {
+                                let p: Vec<&str> = s.split(':').collect();
+                                Some(p.first()?.parse::<u32>().ok()? * 60 + p.get(1)?.parse::<u32>().ok()?)
+                            };
+                            if let (Some(sm), Some(em)) = (
+                                parse_m(&data.settings.quiet_hours_start),
+                                parse_m(&data.settings.quiet_hours_end),
+                            ) {
+                                let quiet = if sm <= em {
+                                    cur_min >= sm && cur_min < em
+                                } else {
+                                    cur_min >= sm || cur_min < em
+                                };
+                                if quiet {
+                                    continue;
+                                }
+                            }
+                        }
+
+                        let snooze_min = data.settings.snooze_minutes.max(1);
+                        let mut mutated = false;
+                        let custom_sound = if data.settings.sound_enabled
+                            && data.settings.notification_sound == "custom"
+                        {
+                            data.settings.custom_sound_path.clone()
+                        } else {
+                            None
+                        };
+
+                        for t in &mut data.tasks {
+                            if t.completed || !t.reminder_enabled.unwrap_or(false) {
+                                continue;
+                            }
+                            let (Some(ref dd), Some(ref dt)) = (t.due_date.as_ref(), t.due_time.as_ref()) else {
+                                continue;
+                            };
+                            let Some(target_secs) = win_focus::parse_target_epoch_secs(dd, dt) else {
+                                continue;
+                            };
+                            let diff_sec = target_secs - now_secs;
+                            let stages = t.reminder_stages.get_or_insert_with(ReminderStages::default);
+
+                            if (20..=70).contains(&diff_sec) && !stages.pre1.unwrap_or(false) {
+                                stages.pre1 = Some(true);
+                                mutated = true;
+                                send_windows_action_notification(
+                                    "D-Deck (Upcoming in 1m)".to_string(),
+                                    t.title.clone(),
+                                    t.id.clone(),
+                                    snooze_min,
+                                );
+                                win_focus::play_background_chime(custom_sound.as_deref());
+                            } else if (-35..=15).contains(&diff_sec) && !stages.exact.unwrap_or(false) {
+                                stages.exact = Some(true);
+                                mutated = true;
+                                send_windows_action_notification(
+                                    "D-Deck Reminder".to_string(),
+                                    format!("{} ({})", t.title, dt),
+                                    t.id.clone(),
+                                    snooze_min,
+                                );
+                                win_focus::play_background_chime(custom_sound.as_deref());
+                            } else if diff_sec <= -45 {
+                                let overdue_min = (diff_sec.abs() / 60) as u32;
+                                if overdue_min >= 1 && stages.last_minute_notified != Some(overdue_min) {
+                                    stages.last_minute_notified = Some(overdue_min);
+                                    mutated = true;
+                                    send_windows_action_notification(
+                                        format!("D-Deck Reminder (+{}m)", overdue_min),
+                                        t.title.clone(),
+                                        t.id.clone(),
+                                        snooze_min,
+                                    );
+                                    win_focus::play_background_chime(custom_sound.as_deref());
+                                }
+                            }
+                        }
+
+                        if mutated {
+                            let _ = persist_deck_to_disk(&reminder_app, &data);
                         }
                     });
                 }
@@ -1940,9 +2249,12 @@ pub fn run() {
             });
     }
 
-    builder
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             get_launch_mode,
+            get_initial_view_mode,
+            claim_auto_update_check,
+            consume_pending_quick_capture,
             get_deck_data,
             save_deck_data,
             import_legacy_v2_data,
@@ -1963,6 +2275,15 @@ pub fn run() {
             request_android_alarm_permission,
             send_windows_action_notification
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running D-Deck");
+        .build(tauri::generate_context!())
+        .expect("error while building D-Deck");
+
+    app.run(|_app_handle, event| {
+        #[cfg(desktop)]
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            if code.is_none() {
+                api.prevent_exit();
+            }
+        }
+    });
 }

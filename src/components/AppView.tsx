@@ -26,6 +26,7 @@ import {
   Smartphone,
   Sparkles,
   Star,
+  StickyNote,
   Trash2,
   Upload,
   Volume2,
@@ -35,6 +36,7 @@ import type {
   AppSettings,
   CloseBehavior,
   DeckData,
+  NoteItem,
   NotificationTheme,
   ReminderSoundPreset,
   StartMode,
@@ -80,6 +82,9 @@ interface AppViewProps {
   onReorderTasks: (draggedId: string, targetId: string) => void;
   onClearCompleted: (listId?: string) => void;
   onDeleteTask: (taskId: string) => void;
+  onAddNote: (title: string, body: string, tag: string, colorIndex: number) => void;
+  onUpdateNote: (note: NoteItem) => void;
+  onDeleteNote: (noteId: string) => void;
   onUpdateSettings: (partial: Partial<AppSettings>) => void;
   onReplaceData: (nextData: DeckData) => void;
   onSwitchToWidget: () => void;
@@ -89,6 +94,11 @@ interface AppViewProps {
 }
 
 const LIST_ICONS = ['📋', '🎬', '📚', '🛒', '💼', '🎯', '🎵', '✈️', '🏠', '💡'];
+const NOTE_DECK_PALETTE = [
+  { bg: '#2C2C24', border: '#D4E157', accent: '#D4E157' },
+  { bg: '#222831', border: '#74C0FC', accent: '#74C0FC' },
+  { bg: '#2C232A', border: '#E8A598', accent: '#E8A598' },
+];
 
 function formatShortcutLabel(accelerator: string): string {
   return accelerator
@@ -125,6 +135,9 @@ export const AppView: React.FC<AppViewProps> = ({
   onReorderTasks,
   onClearCompleted,
   onDeleteTask,
+  onAddNote,
+  onUpdateNote,
+  onDeleteNote,
   onUpdateSettings,
   onReplaceData,
   onSwitchToWidget,
@@ -157,6 +170,14 @@ export const AppView: React.FC<AppViewProps> = ({
   const [editTitle, setEditTitle] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editTime, setEditTime] = useState('');
+
+  // Notes Deck State
+  const [showNoteComposer, setShowNoteComposer] = useState(false);
+  const [newNoteTitle, setNewNoteTitle] = useState('');
+  const [newNoteBody, setNewNoteBody] = useState('');
+  const [newNoteTag, setNewNoteTag] = useState('#general');
+  const [newNoteColor, setNewNoteColor] = useState(0);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
 
   // Updates & Settings Status
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available'>('idle');
@@ -196,8 +217,10 @@ export const AppView: React.FC<AppViewProps> = ({
 
   const currentList = data.lists.find((l) => l.id === activeTab);
   const isRemindersView = activeTab === '__reminders';
+  const isNotesView = activeTab === '__notes';
   const isSettingsView = activeTab === '__settings';
   const isAboutView = activeTab === '__about';
+  const notesList = data.notes || [];
 
   const visibleTasks = data.tasks.filter((t) => {
     if (isRemindersView) {
@@ -426,13 +449,14 @@ export const AppView: React.FC<AppViewProps> = ({
         background: theme.surfaceBg,
         color: theme.text,
         border: isMobile ? 'none' : `1px solid ${theme.border}`,
-        backdropFilter: `blur(${theme.blurPx}px) saturate(145%)`,
+        backdropFilter: data.settings.lowPowerMode ? 'none' : `blur(${theme.blurPx}px) saturate(145%)`,
       }}
     >
       <ThreeAmbientCanvas
         colorA={theme.threeColorA}
         colorB={theme.threeColorB}
         opacity={theme.isLight ? 0.08 : 0.16}
+        lowPowerMode={Boolean(data.settings.lowPowerMode)}
       />
 
       {/* ========================================================= */}
@@ -497,6 +521,25 @@ export const AppView: React.FC<AppViewProps> = ({
               </span>
               <span className="text-[11px] opacity-60 tabular-nums">
                 {data.tasks.filter((t) => t.dueDate || t.dueTime).length}
+              </span>
+            </button>
+            <button
+              onClick={() => {
+                sfx.playClick();
+                setActiveTab('__notes');
+              }}
+              className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg font-medium transition-all"
+              style={{
+                background: isNotesView ? theme.cardHoverBg : 'transparent',
+                border: isNotesView ? `1px solid ${theme.border}` : '1px solid transparent',
+              }}
+            >
+              <span className="flex items-center gap-2">
+                <StickyNote className="w-3.5 h-3.5" style={{ color: theme.accent }} />
+                <span>Notes Deck</span>
+              </span>
+              <span className="text-[11px] opacity-60 tabular-nums">
+                {notesList.length}
               </span>
             </button>
           </div>
@@ -791,6 +834,20 @@ export const AppView: React.FC<AppViewProps> = ({
           <button
             onClick={() => {
               sfx.playClick();
+              setActiveTab('__notes');
+            }}
+            className="shrink-0 px-3 py-1 rounded-full font-medium"
+            style={{
+              background: isNotesView ? theme.accent : theme.cardBg,
+              color: isNotesView ? theme.accentText : theme.text,
+              border: `1px solid ${theme.border}`,
+            }}
+          >
+            📝 Notes ({notesList.length})
+          </button>
+          <button
+            onClick={() => {
+              sfx.playClick();
               setIsAddingList(!isAddingList);
             }}
             className="shrink-0 px-2.5 py-1 rounded-full font-medium"
@@ -846,6 +903,8 @@ export const AppView: React.FC<AppViewProps> = ({
                 ? '⚙ App Settings'
                 : isAboutView
                 ? 'About D-Deck'
+                : isNotesView
+                ? '📝 Notes Deck'
                 : isRemindersView
                 ? '🔔 Scheduled Reminders'
                 : `${currentList?.icon || '📋'} ${currentList?.name || 'Quick Tasks'}`}
@@ -855,6 +914,8 @@ export const AppView: React.FC<AppViewProps> = ({
                 ? 'Themes, automatic reminders & notification banner appearance'
                 : isAboutView
                 ? 'Built by Code & Chaos — We Built Stuff'
+                : isNotesView
+                ? 'Capture quick thoughts & tagged card notes offline'
                 : isRemindersView
                 ? 'Tasks with scheduled date or time reminders'
                 : 'Simple list — type an item and click tick when done'}
@@ -1043,6 +1104,27 @@ export const AppView: React.FC<AppViewProps> = ({
                         checked={data.settings.alwaysOnTop}
                         onChange={(e) =>
                           onUpdateSettings({ alwaysOnTop: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-current shrink-0"
+                        style={{ color: theme.accent }}
+                      />
+                    </label>
+
+                    <label
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg cursor-pointer"
+                      style={{ background: theme.inputBg, border: `1px solid ${theme.border}` }}
+                    >
+                      <div>
+                        <div className="font-medium">Low-Power Static Glass</div>
+                        <div className="text-[10px]" style={{ color: theme.mutedText }}>
+                          Disable ambient WebGL &amp; heavy blur for minimal GPU &amp; battery use
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(data.settings.lowPowerMode)}
+                        onChange={(e) =>
+                          onUpdateSettings({ lowPowerMode: e.target.checked })
                         }
                         className="w-4 h-4 accent-current shrink-0"
                         style={{ color: theme.accent }}
@@ -1733,9 +1815,216 @@ export const AppView: React.FC<AppViewProps> = ({
         )}
 
         {/* ========================================================= */}
-        {/* VIEW 3: CLEAN LIST & TASKS WORKSPACE                      */}
+        {/* VIEW 3: NOTES DECK                                        */}
         {/* ========================================================= */}
-        {!isSettingsView && !isAboutView && (
+        {isNotesView && (
+          <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-wider opacity-70">
+                  Card Notes ({notesList.length})
+                </div>
+                <div className="text-[11px]" style={{ color: theme.mutedText }}>
+                  Synced automatically inside your local D-Deck JSON file.
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  sfx.playClick();
+                  setEditingNoteId(null);
+                  setNewNoteTitle('');
+                  setNewNoteBody('');
+                  setNewNoteTag('#general');
+                  setShowNoteComposer((v) => !v);
+                }}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                style={{ background: theme.accent, color: theme.accentText }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{showNoteComposer ? 'Close Composer' : 'New Note Card'}</span>
+              </button>
+            </div>
+
+            {showNoteComposer && (
+              <div
+                className="p-4 rounded-2xl space-y-3"
+                style={{ background: theme.cardBg, border: `1px solid ${theme.accent}` }}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    value={newNoteTitle}
+                    onChange={(e) => setNewNoteTitle(e.target.value)}
+                    placeholder="Note title..."
+                    className="sm:col-span-2 px-3 py-2 rounded-xl text-xs focus:outline-none"
+                    style={{ background: theme.inputBg, border: `1px solid ${theme.border}`, color: theme.text }}
+                  />
+                  <input
+                    type="text"
+                    value={newNoteTag}
+                    onChange={(e) => setNewNoteTag(e.target.value)}
+                    placeholder="#tag"
+                    className="px-3 py-2 rounded-xl text-xs focus:outline-none"
+                    style={{ background: theme.inputBg, border: `1px solid ${theme.border}`, color: theme.text }}
+                  />
+                </div>
+                <textarea
+                  rows={3}
+                  value={newNoteBody}
+                  onChange={(e) => setNewNoteBody(e.target.value)}
+                  placeholder="Write quick ideas, checklists, or snippets..."
+                  className="w-full px-3 py-2 rounded-xl text-xs focus:outline-none resize-none"
+                  style={{ background: theme.inputBg, border: `1px solid ${theme.border}`, color: theme.text }}
+                />
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    {NOTE_DECK_PALETTE.map((swatch, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setNewNoteColor(idx)}
+                        className="w-5 h-5 rounded-full border-2 transition-transform"
+                        style={{
+                          background: swatch.bg,
+                          borderColor: newNoteColor === idx ? swatch.accent : 'rgba(255,255,255,0.2)',
+                          transform: newNoteColor === idx ? 'scale(1.15)' : 'scale(1)',
+                        }}
+                        title={`Card style ${idx + 1}`}
+                      />
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!newNoteTitle.trim() && !newNoteBody.trim()) return;
+                      sfx.playClick();
+                      if (editingNoteId) {
+                        const existing = notesList.find((n) => n.id === editingNoteId);
+                        if (existing) {
+                          onUpdateNote({
+                            ...existing,
+                            title: newNoteTitle.trim() || 'Untitled Note',
+                            body: newNoteBody.trim(),
+                            tag: newNoteTag.trim() || '#general',
+                            colorIndex: newNoteColor,
+                          });
+                        }
+                      } else {
+                        onAddNote(newNoteTitle, newNoteBody, newNoteTag, newNoteColor);
+                      }
+                      setShowNoteComposer(false);
+                      setEditingNoteId(null);
+                      setNewNoteTitle('');
+                      setNewNoteBody('');
+                    }}
+                    className="px-4 py-1.5 rounded-lg text-xs font-semibold"
+                    style={{ background: theme.accent, color: theme.accentText }}
+                  >
+                    {editingNoteId ? 'Save Changes' : 'Save Note'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {notesList.length === 0 ? (
+              <div
+                className="py-14 px-4 rounded-2xl text-center space-y-2"
+                style={{ background: theme.cardBg, border: `1px solid ${theme.border}` }}
+              >
+                <StickyNote className="w-7 h-7 mx-auto opacity-60" style={{ color: theme.accent }} />
+                <div className="text-sm font-medium">No notes in your deck yet</div>
+                <p className="text-xs" style={{ color: theme.mutedText }}>
+                  Click New Note Card above to jot down fast thoughts alongside your lists.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {notesList
+                  .filter((n) => {
+                    if (!searchQuery.trim()) return true;
+                    const q = searchQuery.trim().toLowerCase();
+                    return (
+                      n.title.toLowerCase().includes(q) ||
+                      n.body.toLowerCase().includes(q) ||
+                      n.tag.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((note) => {
+                    const palette = NOTE_DECK_PALETTE[note.colorIndex % NOTE_DECK_PALETTE.length];
+                    return (
+                      <div
+                        key={note.id}
+                        className="group relative p-4 rounded-2xl flex flex-col justify-between gap-3 transition-transform hover:-translate-y-0.5 overflow-hidden"
+                        style={{
+                          background: theme.isLight ? theme.cardBg : palette.bg,
+                          border: `1px solid ${theme.isLight ? theme.border : `${palette.border}44`}`,
+                        }}
+                      >
+                        <div
+                          className="absolute top-3 right-0 w-1 h-10 rounded-l-full"
+                          style={{ background: palette.accent }}
+                        />
+                        <div className="space-y-1.5 pr-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <span
+                              className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
+                              style={{ background: `${palette.accent}22`, color: palette.accent }}
+                            >
+                              {note.tag || '#general'}
+                            </span>
+                            <div className="flex items-center gap-1 opacity-75 group-hover:opacity-100">
+                              <button
+                                onClick={() => {
+                                  sfx.playClick();
+                                  setEditingNoteId(note.id);
+                                  setNewNoteTitle(note.title);
+                                  setNewNoteBody(note.body);
+                                  setNewNoteTag(note.tag);
+                                  setNewNoteColor(note.colorIndex || 0);
+                                  setShowNoteComposer(true);
+                                }}
+                                className="p-1 rounded hover:opacity-80"
+                                title="Edit note"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                onClick={() => {
+                                  sfx.playClick();
+                                  onDeleteNote(note.id);
+                                }}
+                                className="p-1 rounded text-rose-400 hover:opacity-80"
+                                title="Delete note"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                          <h3 className="text-sm font-semibold leading-snug">{note.title}</h3>
+                          {note.body && (
+                            <p
+                              className="text-xs leading-relaxed whitespace-pre-wrap line-clamp-5"
+                              style={{ color: theme.mutedText }}
+                            >
+                              {note.body}
+                            </p>
+                          )}
+                        </div>
+                        <div className="text-[10px] opacity-55">
+                          {new Date(note.createdAt).toLocaleDateString()}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ========================================================= */}
+        {/* VIEW 4: CLEAN LIST & TASKS WORKSPACE                      */}
+        {/* ========================================================= */}
+        {!isSettingsView && !isAboutView && !isNotesView && (
           <>
             {/* Quick Add Bar */}
             <div className="px-4 md:px-6 pt-4 pb-2 space-y-2">
@@ -1929,7 +2218,7 @@ export const AppView: React.FC<AppViewProps> = ({
                             sfx.playComplete();
                             onToggleTask(task.id);
                           }}
-                          className="group flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl cursor-pointer transition-all"
+                          className="group relative overflow-hidden flex items-center justify-between gap-2.5 px-3 py-2.5 pr-4 rounded-xl cursor-pointer transition-all"
                           style={{
                             background: theme.cardBg,
                             border: `1px solid ${
@@ -1942,6 +2231,14 @@ export const AppView: React.FC<AppViewProps> = ({
                             opacity: dragTaskId === task.id ? 0.5 : 1,
                           }}
                         >
+                          <div
+                            className="absolute right-0 top-2 bottom-2 w-[3px] rounded-l-full"
+                            style={{
+                              background: task.pinned || task.dueTime || task.dueDate
+                                ? theme.accent
+                                : `${theme.accent}55`,
+                            }}
+                          />
                           <div className="flex items-center gap-2.5 min-w-0">
                             {!isMobile && (
                               <GripVertical className="w-3.5 h-3.5 opacity-30 group-hover:opacity-75 cursor-grab shrink-0" />

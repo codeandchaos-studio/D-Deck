@@ -4,6 +4,7 @@ import type {
   AppSettings,
   DeckData,
   LaunchMode,
+  NoteItem,
   TaskItem,
   ThemeKey,
   UpdateInfo,
@@ -13,7 +14,10 @@ import { THEMES } from './themes';
 import { formatLocalDate, loadDeckData, saveDeckData } from './services/storage';
 import {
   applyWindowBehaviorSettings,
+  claimAutoUpdateCheck,
   closeOrHideNativeWindow,
+  consumePendingQuickCapture,
+  getInitialViewMode,
   getLaunchMode,
   isAndroidDevice,
   listenDataReloaded,
@@ -80,10 +84,12 @@ export const App: React.FC = () => {
       sfx.setCustomSoundPath(loaded.settings.customSoundPath);
 
       if (!isAndroidDevice()) {
-        if (mode === 'updated' || loaded.settings.startMode === 'app') {
-          setViewMode('app');
-        } else {
-          setViewMode('widget');
+        const fallbackMode: ViewMode =
+          mode === 'updated' || loaded.settings.startMode === 'app' ? 'app' : 'widget';
+        const resolvedMode = await getInitialViewMode(fallbackMode);
+        setViewMode(resolvedMode);
+        if (await consumePendingQuickCapture()) {
+          setQuickCaptureTrigger((n) => n + 1);
         }
       }
 
@@ -98,8 +104,8 @@ export const App: React.FC = () => {
         setData(refreshed);
       });
 
-      // Automatic background update check 7 seconds after startup (skip on immediate post-update boot)
-      if (mode !== 'updated') {
+      // Automatic background update check once per session 7 seconds after startup
+      if (mode !== 'updated' && (await claimAutoUpdateCheck())) {
         updateTimer = setTimeout(async () => {
           try {
             const info = await checkUpdates();
@@ -333,6 +339,32 @@ export const App: React.FC = () => {
     });
   };
 
+  const handleAddNote = (title: string, body: string, tag: string, colorIndex: number) => {
+    const newNote: NoteItem = {
+      id: 'note-' + Date.now(),
+      title: title.trim() || 'Untitled Note',
+      body: body.trim(),
+      tag: tag.trim() || '#general',
+      colorIndex,
+      createdAt: new Date().toISOString(),
+    };
+    commitData({ ...data, notes: [newNote, ...(data.notes || [])] });
+  };
+
+  const handleUpdateNote = (updated: NoteItem) => {
+    commitData({
+      ...data,
+      notes: (data.notes || []).map((n) => (n.id === updated.id ? updated : n)),
+    });
+  };
+
+  const handleDeleteNote = (noteId: string) => {
+    commitData({
+      ...data,
+      notes: (data.notes || []).filter((n) => n.id !== noteId),
+    });
+  };
+
   const handleToggleTask = (taskId: string) => {
     const nextTasks = data.tasks.map((t) =>
       t.id === taskId
@@ -502,6 +534,9 @@ export const App: React.FC = () => {
           onReorderTasks={handleReorderTasks}
           onClearCompleted={handleClearCompleted}
           onDeleteTask={handleDeleteTask}
+          onAddNote={handleAddNote}
+          onUpdateNote={handleUpdateNote}
+          onDeleteNote={handleDeleteNote}
           onUpdateSettings={handleUpdateSettings}
           onReplaceData={(nextData) => commitData(nextData)}
           onSwitchToWidget={() => handleSwitchMode('widget')}

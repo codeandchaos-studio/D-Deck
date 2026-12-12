@@ -5,14 +5,20 @@ interface ThreeAmbientCanvasProps {
   colorA: string;
   colorB: string;
   opacity?: number;
+  paused?: boolean;
+  lowPowerMode?: boolean;
 }
 
 export const ThreeAmbientCanvas: React.FC<ThreeAmbientCanvasProps> = ({
   colorA,
   colorB,
   opacity = 0.22,
+  paused = false,
+  lowPowerMode = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const pausedRef = useRef<boolean>(paused);
+  pausedRef.current = paused;
   const uniformsRef = useRef<{
     uTime: { value: number };
     uColorA: { value: THREE.Color };
@@ -21,19 +27,21 @@ export const ThreeAmbientCanvas: React.FC<ThreeAmbientCanvasProps> = ({
   } | null>(null);
 
   useEffect(() => {
+    if (lowPowerMode) return;
     const el = containerRef.current;
     if (!el) return;
 
     let renderer: THREE.WebGLRenderer | null = null;
     let frameId = 0;
+    let stopped = false;
 
     try {
       renderer = new THREE.WebGLRenderer({
         alpha: true,
-        antialias: true,
+        antialias: false,
         powerPreference: 'low-power',
       });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       renderer.setSize(el.clientWidth || 300, el.clientHeight || 300);
       renderer.domElement.style.width = '100%';
       renderer.domElement.style.height = '100%';
@@ -86,12 +94,46 @@ export const ThreeAmbientCanvas: React.FC<ThreeAmbientCanvasProps> = ({
       scene.add(quad);
 
       const clock = new THREE.Clock();
-      const animate = () => {
+      let lastRenderMs = 0;
+      const isPaused = () => pausedRef.current || document.hidden;
+
+      const animate = (now: number) => {
+        if (stopped || isPaused()) {
+          frameId = 0;
+          return;
+        }
         frameId = requestAnimationFrame(animate);
+        // Cap ambient background shader to ~20fps so GPU load stays near 0%
+        if (now - lastRenderMs < 50) return;
+        lastRenderMs = now;
         uniforms.uTime.value = clock.getElapsedTime();
         renderer?.render(scene, camera);
       };
-      animate();
+
+      const startLoop = () => {
+        if (!stopped && !isPaused() && frameId === 0) {
+          clock.start();
+          frameId = requestAnimationFrame(animate);
+        }
+      };
+
+      const onVisibilityChange = () => {
+        if (isPaused()) {
+          if (frameId !== 0) {
+            cancelAnimationFrame(frameId);
+            frameId = 0;
+          }
+        } else {
+          startLoop();
+        }
+      };
+
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      window.addEventListener('focus', startLoop);
+      // Render one initial frame immediately, then animate only when active
+      uniforms.uTime.value = clock.getElapsedTime();
+      renderer?.render(scene, camera);
+      startLoop();
 
       const ro = new ResizeObserver(() => {
         if (!el || !renderer) return;
@@ -99,12 +141,16 @@ export const ThreeAmbientCanvas: React.FC<ThreeAmbientCanvasProps> = ({
         const h = el.clientHeight;
         if (w > 0 && h > 0) {
           renderer.setSize(w, h);
+          renderer.render(scene, camera);
         }
       });
       ro.observe(el);
 
       return () => {
+        stopped = true;
         cancelAnimationFrame(frameId);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.removeEventListener('focus', startLoop);
         ro.disconnect();
         quad.geometry.dispose();
         material.dispose();
@@ -118,7 +164,7 @@ export const ThreeAmbientCanvas: React.FC<ThreeAmbientCanvasProps> = ({
     } catch {
       return undefined;
     }
-  }, []);
+  }, [lowPowerMode]);
 
   useEffect(() => {
     if (uniformsRef.current) {
@@ -127,6 +173,10 @@ export const ThreeAmbientCanvas: React.FC<ThreeAmbientCanvasProps> = ({
       uniformsRef.current.uOpacity.value = opacity;
     }
   }, [colorA, colorB, opacity]);
+
+  if (lowPowerMode) {
+    return null;
+  }
 
   return (
     <div

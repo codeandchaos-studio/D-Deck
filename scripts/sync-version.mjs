@@ -53,4 +53,17 @@ if (fs.existsSync(androidPropsPath)) {
   fs.writeFileSync(androidPropsPath, propsContent, 'utf8');
 }
 
+// 5. mobile-flutter/pubspec.yaml
+const pubspecPath = path.join(rootDir, 'mobile-flutter', 'pubspec.yaml');
+if (fs.existsSync(pubspecPath)) {
+  const [maj, min, pat] = targetVersion.split('.').map((n) => parseInt(n, 10) || 0);
+  const versionCode = maj * 1000000 + min * 1000 + pat;
+  const pubspecRaw = fs.readFileSync(pubspecPath, 'utf8');
+  fs.writeFileSync(
+    pubspecPath,
+    pubspecRaw.replace(/^version:\s*[^\r\n]+/m, `version: ${targetVersion}+${versionCode}`),
+    'utf8'
+  );
+}
+
 console.log(`Version sync complete: v${targetVersion}`);

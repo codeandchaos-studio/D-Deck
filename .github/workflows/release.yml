@@ -81,13 +81,18 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK, NDK & Build Tools
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Setup Android SDK & Build Tools
         shell: bash
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "NDK_HOME=$SDK_DIR/ndk/27.1.12297006" >> "$GITHUB_ENV"
           SDKMANAGER=$(find "$SDK_DIR/cmdline-tools" -name "sdkmanager" -type f 2>/dev/null | head -n 1)
           if [ -z "$SDKMANAGER" ]; then
             mkdir -p "$SDK_DIR/cmdline-tools"
@@ -97,15 +102,7 @@ jobs:
             SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
           fi
           yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" --sdk_root="$SDK_DIR" --install "ndk;27.1.12297006" "build-tools;35.0.1" "platforms;android-35" "platforms;android-36"
-
-      - name: Setup Rust & Android Target
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-
-      - name: Install Dependencies
-        run: npm install
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" --install "build-tools;35.0.1" "platforms;android-36"
 
       - name: Sync Version from Release Tag
         shell: bash
@@ -113,18 +110,22 @@ jobs:
           TAG="${{ github.ref_name || inputs.release_version }}"
           node scripts/sync-version.mjs "$TAG"
 
-      - name: Build & Sign Android APK
+      - name: Build & Sign Flutter Android APK
         env:
           _JAVA_OPTIONS: -Xmx2048m -XX:MaxMetaspaceSize=512m
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        shell: bash
         run: |
-          npx tauri android build --apk --target aarch64
+          cd mobile-flutter
+          flutter pub get
+          flutter build apk --release
+          cd ..
           mkdir -p release/android
           TAG="${{ github.ref_name || inputs.release_version }}"
           VER="${TAG#v}"
-          APK_PATH=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          APK_PATH="mobile-flutter/build/app/outputs/flutter-apk/app-release.apk"
           KEYSTORE="/tmp/ddeck-ci.jks"
           KS_PASS="${ANDROID_KEYSTORE_PASS:-ddeckstudio}"
           KS_ALIAS="${ANDROID_KEY_ALIAS:-ddeck}"

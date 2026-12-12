@@ -164,7 +164,7 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
         background: theme.surfaceBg,
         color: theme.text,
         border: `1px solid ${theme.border}`,
-        backdropFilter: `blur(${theme.blurPx}px) saturate(140%)`,
+        backdropFilter: data.settings.lowPowerMode ? 'none' : `blur(${theme.blurPx}px) saturate(140%)`,
         boxShadow: '0 18px 42px rgba(0,0,0,0.45)',
         opacity: widgetOpacity,
       }}
@@ -173,6 +173,7 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
         colorA={theme.threeColorA}
         colorB={theme.threeColorB}
         opacity={theme.isLight ? 0.08 : 0.18}
+        lowPowerMode={Boolean(data.settings.lowPowerMode)}
       />
 
       {/* Compact Drag Header */}

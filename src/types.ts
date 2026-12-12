@@ -1,5 +1,6 @@
 export type ThemeKey =
   | 'obsidian'
+  | 'taskeeLime'
   | 'graphite'
   | 'slate'
   | 'nord'
@@ -28,6 +29,15 @@ export interface UpdateProgress {
   percent: number;
   downloadedMb: string;
   totalMb: string;
+}
+
+export interface NoteItem {
+  id: string;
+  title: string;
+  body: string;
+  tag: string;
+  colorIndex: number;
+  createdAt: string;
 }
 
 export interface TaskList {
@@ -88,12 +98,14 @@ export interface AppSettings {
   shortcutQuickCapture: string;
   autoBackupOnUpdate: boolean;
   syncFolderPath?: string;
+  lowPowerMode?: boolean;
 }
 
 export interface DeckData {
   schemaVersion?: number;
   lists: TaskList[];
   tasks: TaskItem[];
+  notes?: NoteItem[];
   settings: AppSettings;
 }
 
