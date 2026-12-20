@@ -11,6 +11,8 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Play,
+  Pause,
   Star,
   X,
 } from 'lucide-react';
@@ -19,13 +21,22 @@ import { THEMES } from '../themes';
 import { DDeckLogo } from './common/DDeckLogo';
 import { ThreeAmbientCanvas } from './ThreeAmbientCanvas';
 import { setWidgetCompactHeight } from '../services/platform';
-import { detectOptionalTime, formatLocalDate } from '../services/storage';
+import { detectOptionalTime, formatLocalDate, parseQuickTaskSyntax } from '../services/storage';
 import { sfx } from '../services/audio';
 
 interface WidgetViewProps {
   data: DeckData;
   quickCaptureTrigger?: number;
-  onAddTask: (listId: string, title: string, dueDate?: string, dueTime?: string) => void;
+  activeTaskId?: string | null;
+  isTracking?: boolean;
+  onTogglePlayTask?: (taskId: string) => void;
+  onAddTask: (
+    listId: string,
+    title: string,
+    dueDate?: string,
+    dueTime?: string,
+    extra?: Partial<TaskItem>
+  ) => void;
   onUpdateTask: (task: TaskItem) => void;
   onToggleTask: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
@@ -41,6 +52,9 @@ const ITEMS_PER_PAGE = 3;
 export const WidgetView: React.FC<WidgetViewProps> = ({
   data,
   quickCaptureTrigger = 0,
+  activeTaskId,
+  isTracking,
+  onTogglePlayTask,
   onAddTask,
   onUpdateTask,
   onToggleTask,
@@ -51,9 +65,11 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
   onCloseToTray,
 }) => {
   const initialList =
-    data.lists.some((l) => l.id === data.settings.defaultStartupList)
+    data.settings.defaultStartupList === '__today'
+      ? '__today'
+      : data.lists.some((l) => l.id === data.settings.defaultStartupList)
       ? data.settings.defaultStartupList
-      : data.lists[0]?.id || 'inbox';
+      : '__today';
   const [selectedListId, setSelectedListId] = useState<string>(initialList);
   const [quickInput, setQuickInput] = useState('');
   const [page, setPage] = useState(0);
@@ -66,7 +82,8 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
   const quickInputRef = useRef<HTMLInputElement>(null);
   const lastHeightRef = useRef<number>(0);
 
-  const theme = THEMES[data.settings.theme] || THEMES.obsidian;
+  const theme = THEMES[data.settings.theme] || THEMES.spDark;
+  const todayStr = formatLocalDate(new Date());
   const collapsed = data.settings.widgetCollapsed;
   const widgetOpacity = Math.max(65, Math.min(100, data.settings.widgetOpacity ?? 100)) / 100;
 
@@ -85,7 +102,9 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
 
   // Resolve current slice — pinned first, optional Pending-Only filter, strict max 3 visible items
   const listTasks: TaskItem[] = (
-    selectedListId === '__reminders'
+    selectedListId === '__today'
+      ? data.tasks.filter((t) => t.inToday || t.dueDate === todayStr)
+      : selectedListId === '__reminders'
       ? data.tasks.filter((t) => t.dueTime || t.dueDate)
       : data.tasks.filter((t) => t.listId === selectedListId)
   ).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
@@ -119,13 +138,21 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
   const handleQuickSubmit = (e: React.FormEvent, attachTime?: string) => {
     e.preventDefault();
     if (!quickInput.trim()) return;
-    const targetList = selectedListId === '__reminders' ? data.lists[0]?.id || 'inbox' : selectedListId;
+    const isSpecial = selectedListId === '__reminders' || selectedListId === '__today';
+    const targetList = isSpecial ? data.lists[0]?.id || 'inbox' : selectedListId;
+    const parsed = parseQuickTaskSyntax(quickInput);
     sfx.playClick();
-    if (attachTime) {
-      onAddTask(targetList, quickInput.trim(), formatLocalDate(new Date()), attachTime);
-    } else {
-      onAddTask(targetList, quickInput.trim());
-    }
+    onAddTask(
+      targetList,
+      parsed.title,
+      parsed.dueDate || (attachTime ? todayStr : undefined),
+      attachTime || parsed.dueTime,
+      {
+        timeEstimateMs: parsed.timeEstimateMs,
+        tagIds: parsed.tagIds.length > 0 ? parsed.tagIds : undefined,
+        inToday: selectedListId === '__today' || parsed.dueDate === todayStr,
+      }
+    );
     setQuickInput('');
     setPage(0);
   };
@@ -194,6 +221,9 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
             className="bg-transparent text-xs font-semibold focus:outline-none cursor-pointer truncate max-w-[130px]"
             style={{ color: theme.text }}
           >
+            <option value="__today" style={{ background: '#18181B', color: '#FAFAFA' }}>
+              ☀️ Today ({data.tasks.filter((t) => !t.completed && (t.inToday || t.dueDate === todayStr)).length})
+            </option>
             {data.lists.map((l) => (
               <option key={l.id} value={l.id} style={{ background: '#18181B', color: '#FAFAFA' }}>
                 {l.icon} {l.name} ({data.tasks.filter((t) => t.listId === l.id).length})
@@ -383,11 +413,11 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <div
-                        className="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center shrink-0 transition-all"
+                        className="w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 transition-all"
                         style={{
-                          borderColor: task.completed ? '#10B981' : theme.mutedText,
-                          background: task.completed ? '#10B981' : 'transparent',
-                          color: '#09090B',
+                          borderColor: task.completed ? '#4CAF50' : theme.mutedText,
+                          background: task.completed ? '#4CAF50' : 'transparent',
+                          color: '#FFFFFF',
                         }}
                       >
                         {task.completed && <Check className="w-2.5 h-2.5 stroke-[3]" />}
@@ -403,6 +433,34 @@ export const WidgetView: React.FC<WidgetViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      {onTogglePlayTask && !task.completed && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            sfx.playClick();
+                            onTogglePlayTask(task.id);
+                          }}
+                          className={`p-0.5 rounded transition-opacity ${
+                            activeTaskId === task.id && isTracking
+                              ? 'opacity-100'
+                              : 'opacity-0 group-hover:opacity-100'
+                          }`}
+                          style={{
+                            color:
+                              activeTaskId === task.id && isTracking
+                                ? theme.trackAccent
+                                : theme.mutedText,
+                          }}
+                          title={activeTaskId === task.id && isTracking ? 'Pause timer' : 'Track time'}
+                        >
+                          {activeTaskId === task.id && isTracking ? (
+                            <Pause className="w-2.5 h-2.5" />
+                          ) : (
+                            <Play className="w-2.5 h-2.5" />
+                          )}
+                        </button>
+                      )}
                       {(task.dueTime || task.dueDate) && (
                         <Bell className="w-2.5 h-2.5" style={{ color: theme.accent }} />
                       )}

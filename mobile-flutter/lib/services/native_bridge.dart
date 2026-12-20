@@ -93,4 +93,39 @@ class NativeBridge {
       return false;
     }
   }
+
+  static Future<Map<String, String>?> pickCustomAudio() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('pickCustomAudio');
+      if (res is Map) {
+        return {
+          'path': (res['path'] ?? '').toString(),
+          'name': (res['name'] ?? 'Custom Audio').toString(),
+        };
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> playChime({
+    required String preset,
+    required int volume,
+    String? customPath,
+  }) async {
+    try {
+      await _channel.invokeMethod('playChime', {
+        'preset': preset,
+        'volume': volume,
+        'customPath': customPath,
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> clearCustomAudio() async {
+    try {
+      await _channel.invokeMethod('clearCustomAudio');
+    } catch (_) {}
+  }
 }

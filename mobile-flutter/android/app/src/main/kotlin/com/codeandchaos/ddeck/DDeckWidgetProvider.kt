@@ -58,12 +58,19 @@ class DDeckWidgetProvider : AppWidgetProvider() {
 
         private fun accentColorForTheme(themeKey: String): Int {
             return when (themeKey) {
-                "graphite", "cobaltIce", "transparent" -> Color.parseColor("#38BDF8")
-                "slate" -> Color.parseColor("#60A5FA")
+                "spDark", "spLight", "zen", "slate", "transparent" -> Color.parseColor("#6495ED")
+                "darkBase", "dracula" -> Color.parseColor("#FF4081")
+                "velvet" -> Color.parseColor("#A05DB1")
+                "catppuccin" -> Color.parseColor("#CBA6F7")
+                "plainspace" -> Color.parseColor("#C87154")
+                "glass", "cobaltIce" -> Color.parseColor("#4A9EFF")
+                "everforest" -> Color.parseColor("#29A1AA")
+                "graphite" -> Color.parseColor("#38BDF8")
                 "nord" -> Color.parseColor("#88C0D0")
                 "evergreen", "translucent" -> Color.parseColor("#10B981")
                 "espresso" -> Color.parseColor("#FBBF24")
-                else -> Color.parseColor("#F59E0B")
+                "taskeeLime" -> Color.parseColor("#D4E157")
+                else -> Color.parseColor("#6495ED")
             }
         }
 

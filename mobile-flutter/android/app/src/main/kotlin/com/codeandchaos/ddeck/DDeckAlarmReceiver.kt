@@ -6,8 +6,12 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.ToneGenerator
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import java.io.File
 
 class DDeckAlarmReceiver : BroadcastReceiver() {
     companion object {
@@ -107,6 +111,7 @@ class DDeckAlarmReceiver : BroadcastReceiver() {
 
                 try {
                     notificationManager.notify(notifId, notification)
+                    playUserConfiguredSound(context)
                 } catch (_: SecurityException) {
                 }
             }
@@ -127,6 +132,40 @@ class DDeckAlarmReceiver : BroadcastReceiver() {
                 }
                 manager.createNotificationChannel(ch)
             }
+        }
+    }
+
+    private fun playUserConfiguredSound(context: Context) {
+        try {
+            val prefs = context.getSharedPreferences("ddeck_audio", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("soundEnabled", true)) return
+            val preset = prefs.getString("preset", "fluent") ?: "fluent"
+            val volumePct = prefs.getInt("volume", 90).coerceIn(0, 100)
+            val customPath = prefs.getString("customPath", "") ?: ""
+            if (preset == "custom") {
+                val file = if (customPath.isNotEmpty() && File(customPath).exists()) {
+                    File(customPath)
+                } else {
+                    File(context.filesDir, "custom_chime.audio")
+                }
+                if (file.exists()) {
+                    val vol = volumePct / 100f
+                    MediaPlayer().apply {
+                        setDataSource(file.absolutePath)
+                        setVolume(vol, vol)
+                        setOnCompletionListener { mp -> mp.release() }
+                        prepare()
+                        start()
+                    }
+                    return
+                }
+            }
+            if (preset == "crystal" || preset == "pulse") {
+                val tone = if (preset == "crystal") ToneGenerator.TONE_PROP_BEEP2 else ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD
+                val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, volumePct.coerceIn(10, 100))
+                tg.startTone(tone, 360)
+            }
+        } catch (_: Exception) {
         }
     }
 }

@@ -9,11 +9,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -29,9 +34,12 @@ import java.util.Locale
 
 class MainActivity : FlutterActivity() {
   private val channelName = "com.codeandchaos.ddeck/native"
+  private val pickAudioRequest = 2002
   private var methodChannel: MethodChannel? = null
+  private var pendingAudioResult: MethodChannel.Result? = null
   private var dataChangeReceiver: BroadcastReceiver? = null
   private val mainHandler = Handler(Looper.getMainLooper())
+  private var activePlayer: MediaPlayer? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -121,8 +129,39 @@ class MainActivity : FlutterActivity() {
           dataFile.parentFile?.mkdirs()
           dataFile.writeText(json)
           DDeckDataStore.saveSnapshotJson(this, json)
+          syncAudioPrefsFromJson(json)
           DDeckWidgetProvider.updateAllWidgets(this)
           DDeckDataStore.scheduleAllAlarms(this)
+          result.success(true)
+        }
+        "pickCustomAudio" -> {
+          pendingAudioResult?.success(null)
+          pendingAudioResult = result
+          val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, pickAudioRequest)
+          } catch (_: Exception) {
+            pendingAudioResult = null
+            result.success(null)
+          }
+        }
+        "playChime" -> {
+          val preset = call.argument<String>("preset") ?: "fluent"
+          val volume = (call.argument<Int>("volume") ?: 90).coerceIn(0, 100)
+          val customPath = call.argument<String>("customPath")
+          playChimeAudio(preset, volume, customPath)
+          result.success(true)
+        }
+        "clearCustomAudio" -> {
+          val prefs = getSharedPreferences("ddeck_audio", Context.MODE_PRIVATE)
+          prefs.edit().remove("customPath").remove("customName").apply()
+          val f = File(filesDir, "custom_chime.audio")
+          if (f.exists()) f.delete()
           result.success(true)
         }
         "pinWidget" -> {
@@ -320,5 +359,100 @@ class MainActivity : FlutterActivity() {
         emitUpdate("error", 0, "0.0", "0.0", e.message ?: "APK download failed.")
       }
     }.start()
+  }
+
+  private fun syncAudioPrefsFromJson(rawJson: String) {
+    try {
+      val root = org.json.JSONObject(rawJson)
+      val s = root.optJSONObject("settings") ?: return
+      val prefs = getSharedPreferences("ddeck_audio", Context.MODE_PRIVATE)
+      prefs.edit()
+        .putBoolean("soundEnabled", s.optBoolean("soundEnabled", true))
+        .putString("preset", s.optString("notificationSound", "fluent"))
+        .putInt("volume", s.optInt("soundVolume", 90))
+        .putString("customPath", s.optString("customSoundPath", ""))
+        .putString("customName", s.optString("customSoundName", ""))
+        .apply()
+    } catch (_: Exception) {
+    }
+  }
+
+  @Deprecated("Uses FlutterActivity result callback for zero-dependency audio picking")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    @Suppress("DEPRECATION")
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode == pickAudioRequest) {
+      val res = pendingAudioResult
+      pendingAudioResult = null
+      val uri = data?.data
+      if (resultCode != RESULT_OK || uri == null || res == null) {
+        res?.success(null)
+        return
+      }
+      try {
+        var displayName = "Custom Chime"
+        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+          val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (idx >= 0 && cursor.moveToFirst()) {
+            displayName = cursor.getString(idx) ?: displayName
+          }
+        }
+        val destFile = File(filesDir, "custom_chime.audio")
+        contentResolver.openInputStream(uri)?.use { input ->
+          FileOutputStream(destFile).use { output ->
+            input.copyTo(output)
+          }
+        }
+        getSharedPreferences("ddeck_audio", Context.MODE_PRIVATE).edit()
+          .putString("customPath", destFile.absolutePath)
+          .putString("customName", displayName)
+          .putString("preset", "custom")
+          .apply()
+        res.success(mapOf("path" to destFile.absolutePath, "name" to displayName))
+      } catch (_: Exception) {
+        res.success(null)
+      }
+    }
+  }
+
+  private fun playChimeAudio(preset: String, volumePct: Int, customPath: String?) {
+    try {
+      activePlayer?.release()
+      activePlayer = null
+      val vol = (volumePct.coerceIn(0, 100) / 100f)
+
+      if (preset == "custom") {
+        val resolved = if (!customPath.isNullOrEmpty() && File(customPath).exists()) {
+          File(customPath)
+        } else {
+          File(filesDir, "custom_chime.audio")
+        }
+        if (resolved.exists()) {
+          activePlayer = MediaPlayer().apply {
+            setDataSource(resolved.absolutePath)
+            setVolume(vol, vol)
+            setOnCompletionListener { mp -> mp.release() }
+            prepare()
+            start()
+          }
+          return
+        }
+      }
+
+      val toneType = when (preset) {
+        "crystal" -> ToneGenerator.TONE_PROP_BEEP2
+        "pulse" -> ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD
+        else -> ToneGenerator.TONE_PROP_ACK
+      }
+      if (preset == "crystal" || preset == "pulse") {
+        val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, volumePct.coerceIn(10, 100))
+        tg.startTone(toneType, 320)
+        mainHandler.postDelayed({ tg.release() }, 450)
+      } else {
+        val notifUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        RingtoneManager.getRingtone(applicationContext, notifUri)?.play()
+      }
+    } catch (_: Exception) {
+    }
   }
 }

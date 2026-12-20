@@ -64,6 +64,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _pickAudio() async {
+    final chosen = await NativeBridge.pickCustomAudio();
+    if (!mounted || chosen == null) return;
+    final path = chosen['path'] ?? '';
+    final name = chosen['name'] ?? 'Custom Audio';
+    if (path.isEmpty) return;
+
+    widget.onUpdateSettings(widget.data.settings.copyWith(
+      notificationSound: 'custom',
+      customSoundPath: path,
+      customSoundName: name,
+    ));
+    setState(() => _statusMsg = 'Saved custom reminder audio: $name');
+    await NativeBridge.playChime(
+      preset: 'custom',
+      volume: widget.data.settings.soundVolume,
+      customPath: path,
+    );
+  }
+
   Future<void> _importJsonDialog() async {
     final ctrl = TextEditingController();
     final th = themeByKey(widget.data.settings.theme);
@@ -139,13 +159,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
             ),
+
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
                 children: [
                   if (_statusMsg.isNotEmpty)
                     Container(
-                      margin: const EdgeInsets.only(bottom: 14),
+                      margin: const EdgeInsets.only(bottom: 12),
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
                         color: th.accent.withValues(alpha: 0.14),
@@ -155,167 +176,250 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: Text(_statusMsg, style: TextStyle(color: th.text, fontSize: 12.5, fontWeight: FontWeight.w600)),
                     ),
 
-                  _SectionCard(
-                    theme: th,
-                    title: 'Your Greeting Name',
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _nameCtrl,
-                            style: TextStyle(color: th.text, fontSize: 14),
-                            decoration: InputDecoration(
-                              hintText: 'Your name',
-                              filled: true,
-                              fillColor: th.bg,
-                              isDense: true,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide(color: th.border),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        FilledButton(
-                          style: FilledButton.styleFrom(backgroundColor: th.accent, foregroundColor: th.accentText),
-                          onPressed: () {
-                            final name = _nameCtrl.text.trim().isEmpty ? 'Creator' : _nameCtrl.text.trim();
-                            widget.onUpdateSettings(s.copyWith(displayName: name));
-                            setState(() => _statusMsg = 'Greeting updated!');
-                          },
-                          child: const Text('Save'),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-
-                  _SectionCard(
-                    theme: th,
-                    title: 'App & Widget Themes',
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: kDeckThemes.map((item) {
-                        final active = item.key == s.theme;
-                        return ChoiceChip(
-                          label: Text(item.name),
-                          selected: active,
-                          selectedColor: item.accent,
-                          backgroundColor: th.bg,
-                          side: BorderSide(color: active ? item.accent : th.border),
-                          labelStyle: TextStyle(
-                            color: active ? item.accentText : th.text,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 12,
-                          ),
-                          onSelected: (_) => widget.onUpdateSettings(s.copyWith(theme: item.key)),
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-
-                  _SectionCard(
-                    theme: th,
-                    title: 'Home & Lock Screen Widget + Alarms',
-                    child: Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(backgroundColor: th.accent, foregroundColor: th.accentText),
-                          onPressed: () async {
-                            await NativeBridge.requestPermissions();
-                            final pinned = await NativeBridge.pinWidget();
-                            setState(() {
-                              _statusMsg = pinned
-                                  ? 'Widget prompt opened! Confirm to place on Home/Lock screen.'
-                                  : 'Long-press your Home Screen → Widgets → D-Deck.';
-                            });
-                          },
-                          icon: const Icon(Icons.widgets_outlined, size: 18),
-                          label: const Text('Add Home Widget'),
-                        ),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: th.text,
-                            side: BorderSide(color: th.border),
-                          ),
-                          onPressed: () async {
-                            final ok = await NativeBridge.requestPermissions();
-                            setState(() {
-                              _statusMsg = ok
-                                  ? 'Notification & Exact Alarm permissions active!'
-                                  : 'Enable Alarms & Reminders in Android Settings.';
-                            });
-                          },
-                          icon: const Icon(Icons.notifications_active_outlined, size: 18),
-                          label: const Text('Alarm Permissions'),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-
-                  _SectionCard(
-                    theme: th,
-                    title: 'JSON Backup & Updates',
-                    child: Column(
+                  _sectionCard(
+                    th,
+                    'Themes',
+                    Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        Text('Super Productivity Inspired Themes', style: TextStyle(color: th.muted, fontSize: 12)),
+                        const SizedBox(height: 10),
                         Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: kDeckThemes.map((t) {
+                            final active = t.key == s.theme;
+                            return ChoiceChip(
+                              selected: active,
+                              selectedColor: t.accent,
+                              backgroundColor: th.card,
+                              side: BorderSide(color: active ? t.accent : th.border),
+                              avatar: CircleAvatar(backgroundColor: t.bg, radius: 7),
+                              label: Text(
+                                t.name,
+                                style: TextStyle(
+                                  color: active ? t.accentText : th.text,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              onSelected: (_) => widget.onUpdateSettings(s.copyWith(theme: t.key)),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+                  _sectionCard(
+                    th,
+                    'D-Deck Alerts & Custom Audio',
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          activeThumbColor: th.accent,
+                          title: Text('Enable Task Reminders', style: TextStyle(color: th.text, fontSize: 14, fontWeight: FontWeight.w600)),
+                          subtitle: Text('3-stage background alarms & snooze actions', style: TextStyle(color: th.muted, fontSize: 12)),
+                          value: s.notificationsEnabled,
+                          onChanged: (v) => widget.onUpdateSettings(s.copyWith(notificationsEnabled: v)),
+                        ),
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          activeThumbColor: th.accent,
+                          title: Text('Sound Chimes', style: TextStyle(color: th.text, fontSize: 14, fontWeight: FontWeight.w600)),
+                          value: s.soundEnabled,
+                          onChanged: (v) => widget.onUpdateSettings(s.copyWith(soundEnabled: v)),
+                        ),
+                        const SizedBox(height: 8),
+                        Text('Audio Tone / File', style: TextStyle(color: th.muted, fontSize: 12)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
                           children: [
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(foregroundColor: th.text, side: BorderSide(color: th.border)),
-                              onPressed: () async {
-                                await Clipboard.setData(ClipboardData(text: widget.data.toPrettyJson()));
-                                setState(() => _statusMsg = 'Full JSON backup copied to clipboard!');
+                            ('fluent', 'Fluent'),
+                            ('crystal', 'Crystal'),
+                            ('pulse', 'Pulse'),
+                            ('custom', 'Custom File'),
+                          ].map((p) {
+                            final sel = s.notificationSound == p.$1;
+                            return ChoiceChip(
+                              selected: sel,
+                              selectedColor: th.accent,
+                              backgroundColor: th.card,
+                              label: Text(
+                                p.$2,
+                                style: TextStyle(color: sel ? th.accentText : th.text, fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
+                              onSelected: (_) async {
+                                if (p.$1 == 'custom' && (s.customSoundPath == null || s.customSoundPath!.isEmpty)) {
+                                  await _pickAudio();
+                                  return;
+                                }
+                                widget.onUpdateSettings(s.copyWith(notificationSound: p.$1));
+                                await NativeBridge.playChime(
+                                  preset: p.$1,
+                                  volume: s.soundVolume,
+                                  customPath: s.customSoundPath,
+                                );
                               },
-                              icon: const Icon(Icons.copy_rounded, size: 17),
-                              label: const Text('Copy JSON Backup'),
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(side: BorderSide(color: th.border)),
+                                onPressed: _pickAudio,
+                                icon: Icon(Icons.music_note_rounded, size: 17, color: th.accent),
+                                label: Text(
+                                  s.customSoundName?.isNotEmpty == true ? s.customSoundName! : 'Pick Any Audio File',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: th.text, fontSize: 12),
+                                ),
+                              ),
                             ),
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(foregroundColor: th.text, side: BorderSide(color: th.border)),
-                              onPressed: _importJsonDialog,
-                              icon: const Icon(Icons.restore_rounded, size: 17),
-                              label: const Text('Restore JSON'),
-                            ),
-                            FilledButton.icon(
+                            const SizedBox(width: 8),
+                            FilledButton(
                               style: FilledButton.styleFrom(backgroundColor: th.accent, foregroundColor: th.accentText),
-                              onPressed: _checking ? null : _checkUpdates,
-                              icon: const Icon(Icons.system_update_rounded, size: 17),
-                              label: Text(_checking ? 'Checking...' : 'Check Updates (v${widget.appVersion})'),
+                              onPressed: () => NativeBridge.playChime(
+                                preset: s.notificationSound,
+                                volume: s.soundVolume,
+                                customPath: s.customSoundPath,
+                              ),
+                              child: const Text('Test'),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 16),
-                        Divider(color: th.border),
                         const SizedBox(height: 8),
                         Row(
                           children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(10),
-                              child: Image.asset('assets/icon.png', width: 34, height: 34),
-                            ),
-                            const SizedBox(width: 12),
+                            Text('Volume ${s.soundVolume}%', style: TextStyle(color: th.muted, fontSize: 12)),
                             Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('D-Deck v${widget.appVersion}', style: TextStyle(color: th.text, fontWeight: FontWeight.w700)),
-                                  Text('Built by Code & Chaos • 100% Offline', style: TextStyle(color: th.muted, fontSize: 12)),
-                                ],
+                              child: Slider(
+                                value: s.soundVolume.toDouble(),
+                                min: 0,
+                                max: 100,
+                                activeColor: th.accent,
+                                onChanged: (v) => widget.onUpdateSettings(s.copyWith(soundVolume: v.round())),
                               ),
                             ),
-                            TextButton(
-                              onPressed: () => NativeBridge.openUrl('https://codeandchaos.dpdns.org/'),
-                              child: Text('Website', style: TextStyle(color: th.accent, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Snooze Interval', style: TextStyle(color: th.text, fontSize: 13.5)),
+                            DropdownButton<int>(
+                              dropdownColor: th.surface,
+                              value: [5, 10, 15, 30].contains(s.snoozeMinutes) ? s.snoozeMinutes : 10,
+                              style: TextStyle(color: th.accent, fontWeight: FontWeight.w700),
+                              items: [5, 10, 15, 30].map((m) => DropdownMenuItem(value: m, child: Text('$m min'))).toList(),
+                              onChanged: (v) {
+                                if (v != null) widget.onUpdateSettings(s.copyWith(snoozeMinutes: v));
+                              },
                             ),
                           ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+                  _sectionCard(
+                    th,
+                    'Android Home & Lock Screen Widget',
+                    Column(
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: FilledButton.icon(
+                                style: FilledButton.styleFrom(backgroundColor: th.accent, foregroundColor: th.accentText),
+                                onPressed: () async {
+                                  final ok = await NativeBridge.pinWidget();
+                                  if (mounted) {
+                                    setState(() => _statusMsg = ok
+                                        ? 'Home screen widget prompt opened!'
+                                        : 'Long-press Home Screen -> Widgets -> D-Deck.');
+                                  }
+                                },
+                                icon: const Icon(Icons.widgets_outlined, size: 18),
+                                label: const Text('Add Widget'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: OutlinedButton(
+                                style: OutlinedButton.styleFrom(side: BorderSide(color: th.border)),
+                                onPressed: () async {
+                                  await NativeBridge.requestPermissions();
+                                  if (mounted) setState(() => _statusMsg = 'Notification & alarm permissions verified.');
+                                },
+                                child: Text('Grant Alarms', style: TextStyle(color: th.text)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+                  _sectionCard(
+                    th,
+                    'Offline JSON Backup',
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(backgroundColor: th.accent, foregroundColor: th.accentText),
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: widget.data.toPrettyJson()));
+                              setState(() => _statusMsg = 'Copied D-Deck JSON backup to clipboard!');
+                            },
+                            icon: const Icon(Icons.copy_all_rounded, size: 18),
+                            label: const Text('Copy JSON'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(side: BorderSide(color: th.border)),
+                            onPressed: _importJsonDialog,
+                            icon: Icon(Icons.restore_rounded, size: 18, color: th.text),
+                            label: Text('Restore JSON', style: TextStyle(color: th.text)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+                  _sectionCard(
+                    th,
+                    'Updates & Studio',
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('D-Deck v${widget.appVersion} • 100% Offline', style: TextStyle(color: th.text, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 4),
+                        Text('Built by Code & Chaos • codeandchaos.dpdns.org', style: TextStyle(color: th.muted, fontSize: 12)),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(backgroundColor: th.accent, foregroundColor: th.accentText),
+                            onPressed: _checking ? null : _checkUpdates,
+                            icon: const Icon(Icons.system_update_rounded, size: 18),
+                            label: Text(_checking ? 'Checking...' : 'Check for Updates'),
+                          ),
                         ),
                       ],
                     ),
@@ -328,34 +432,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
-}
 
-class _SectionCard extends StatelessWidget {
-  final DeckThemeSpec theme;
-  final String title;
-  final Widget child;
-
-  const _SectionCard({
-    required this.theme,
-    required this.title,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _sectionCard(DeckThemeSpec th, String title, Widget child) {
     return Container(
-      width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: theme.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: theme.border),
+        color: th.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: th.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: TextStyle(color: theme.text, fontSize: 14, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 12),
+          Text(title, style: TextStyle(color: th.text, fontSize: 15, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 10),
           child,
         ],
       ),

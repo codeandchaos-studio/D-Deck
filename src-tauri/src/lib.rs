@@ -15,7 +15,7 @@ use tauri::{
     Emitter, LogicalPosition, LogicalSize, WindowEvent,
 };
 
-fn default_theme() -> String { "obsidian".to_string() }
+fn default_theme() -> String { "spDark".to_string() }
 fn default_notification_theme() -> String { "match".to_string() }
 fn default_notification_sound() -> String { "fluent".to_string() }
 fn default_true() -> bool { true }
@@ -27,11 +27,22 @@ fn default_start_mode() -> String { "widget".to_string() }
 fn default_close_behavior() -> String { "tray".to_string() }
 fn default_opacity() -> u32 { 100 }
 fn default_snap_corner() -> String { "top-right".to_string() }
-fn default_startup_list() -> String { "inbox".to_string() }
+fn default_startup_list() -> String { "__today".to_string() }
 fn default_shortcut_toggle() -> String { "CommandOrControl+Shift+D".to_string() }
 fn default_shortcut_switch() -> String { "CommandOrControl+Shift+E".to_string() }
 fn default_shortcut_capture() -> String { "CommandOrControl+Shift+N".to_string() }
 fn default_schema_version() -> u32 { 3 }
+fn default_pomodoro_work() -> u32 { 25 }
+fn default_pomodoro_break() -> u32 { 5 }
+fn default_focus_mode() -> String { "pomodoro".to_string() }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubTask {
+    pub id: String,
+    pub title: String,
+    pub completed: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +62,8 @@ pub struct TaskList {
     pub id: String,
     pub name: String,
     pub icon: String,
+    #[serde(default)]
+    pub color: Option<String>,
     pub created_at: String,
 }
 
@@ -80,6 +93,18 @@ pub struct TaskItem {
     pub due_time: Option<String>,
     pub reminder_enabled: Option<bool>,
     pub reminder_stages: Option<ReminderStages>,
+    #[serde(default)]
+    pub sub_tasks: Option<Vec<SubTask>>,
+    #[serde(default)]
+    pub time_estimate_ms: Option<u64>,
+    #[serde(default)]
+    pub time_spent_ms: Option<u64>,
+    #[serde(default)]
+    pub tag_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub board_status: Option<String>,
+    #[serde(default)]
+    pub in_today: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,6 +168,12 @@ pub struct AppSettings {
     pub sync_folder_path: Option<String>,
     #[serde(default)]
     pub low_power_mode: bool,
+    #[serde(default = "default_pomodoro_work")]
+    pub pomodoro_work_min: u32,
+    #[serde(default = "default_pomodoro_break")]
+    pub pomodoro_break_min: u32,
+    #[serde(default = "default_focus_mode")]
+    pub focus_mode_default: String,
 }
 
 impl Default for AppSettings {
@@ -177,6 +208,9 @@ impl Default for AppSettings {
             auto_backup_on_update: true,
             sync_folder_path: None,
             low_power_mode: false,
+            pomodoro_work_min: default_pomodoro_work(),
+            pomodoro_break_min: default_pomodoro_break(),
+            focus_mode_default: default_focus_mode(),
         }
     }
 }
@@ -202,8 +236,9 @@ impl Default for DeckData {
             schema_version: default_schema_version(),
             lists: vec![TaskList {
                 id: "inbox".to_string(),
-                name: "Quick Tasks".to_string(),
-                icon: "⚡".to_string(),
+                name: "Inbox".to_string(),
+                icon: "📥".to_string(),
+                color: Some("#29A1AA".to_string()),
                 created_at: "2026-01-01T00:00:00.000Z".to_string(),
             }],
             tasks: vec![],
@@ -420,6 +455,7 @@ fn parse_legacy_v2_json(raw: &str) -> Option<DeckData> {
                         id: list_id.clone(),
                         name: label,
                         icon: "📋".to_string(),
+                        color: Some("#29A1AA".to_string()),
                         created_at: created_at.clone(),
                     });
                 }
@@ -442,6 +478,12 @@ fn parse_legacy_v2_json(raw: &str) -> Option<DeckData> {
                 due_time,
                 reminder_enabled,
                 reminder_stages,
+                sub_tasks: None,
+                time_estimate_ms: None,
+                time_spent_ms: None,
+                tag_ids: None,
+                board_status: None,
+                in_today: None,
             });
         }
     }
@@ -1727,7 +1769,16 @@ mod win_focus {
                 std::thread::spawn(move || {
                     use std::os::windows::process::CommandExt;
                     use std::process::Command;
-                    let script = format!("(New-Object Media.SoundPlayer '{}').PlaySync()", escaped);
+                    let script = format!(
+                        "Add-Type -AssemblyName PresentationCore; \
+                         $mp = New-Object System.Windows.Media.MediaPlayer; \
+                         $mp.Open([Uri]::new('{}')); \
+                         $mp.Volume = 0.9; \
+                         $mp.Play(); \
+                         Start-Sleep -Seconds 4; \
+                         $mp.Stop(); $mp.Close()",
+                        escaped
+                    );
                     let _ = Command::new("powershell")
                         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
                         .creation_flags(0x08000000)

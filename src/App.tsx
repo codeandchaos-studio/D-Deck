@@ -56,6 +56,8 @@ export const App: React.FC = () => {
   const [showThankYouBanner, setShowThankYouBanner] = useState(false);
   const [quickCaptureTrigger, setQuickCaptureTrigger] = useState(0);
   const [undoState, setUndoState] = useState<UndoState | null>(null);
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [isTracking, setIsTracking] = useState<boolean>(false);
 
   useEffect(() => {
     let unsub: (() => void) | undefined;
@@ -261,6 +263,33 @@ export const App: React.FC = () => {
     return () => clearInterval(timer);
   }, [data]);
 
+  // Live Active Task Time Tracker (ticks +1s into timeSpentMs while playing; persists every 10s)
+  const dataRef = React.useRef<DeckData | null>(data);
+  dataRef.current = data;
+  useEffect(() => {
+    if (!isTracking || !activeTaskId) return;
+    let ticks = 0;
+    const t = setInterval(() => {
+      const cur = dataRef.current;
+      if (!cur) return;
+      ticks += 1;
+      const nextTasks = cur.tasks.map((task) =>
+        task.id === activeTaskId
+          ? { ...task, timeSpentMs: (task.timeSpentMs || 0) + 1000 }
+          : task
+      );
+      const updated = { ...cur, tasks: nextTasks };
+      setData(updated);
+      if (ticks % 10 === 0) {
+        saveDeckData(updated);
+      }
+    }, 1000);
+    return () => {
+      clearInterval(t);
+      if (dataRef.current) saveDeckData(dataRef.current);
+    };
+  }, [isTracking, activeTaskId]);
+
   if (!launchChecked) {
     return (
       <div className="w-full h-full flex items-center justify-center bg-[#0C0D11] text-white text-xs">
@@ -287,7 +316,7 @@ export const App: React.FC = () => {
     );
   }
 
-  const activeTheme = THEMES[data.settings.theme] || THEMES.obsidian;
+  const activeTheme = THEMES[data.settings.theme] || THEMES.spDark;
 
   const handleAddList = (name: string, icon: string): string => {
     const id = 'list-' + Date.now();
@@ -314,7 +343,13 @@ export const App: React.FC = () => {
     commitData(next);
   };
 
-  const handleAddTask = (listId: string, title: string, dueDate?: string, dueTime?: string) => {
+  const handleAddTask = (
+    listId: string,
+    title: string,
+    dueDate?: string,
+    dueTime?: string,
+    extra?: Partial<TaskItem>
+  ) => {
     const hasSchedule = Boolean(dueDate || dueTime);
     const resolvedDate = dueDate || (dueTime ? formatLocalDate(new Date()) : undefined);
     const newItem: TaskItem = {
@@ -328,8 +363,30 @@ export const App: React.FC = () => {
       dueTime,
       reminderEnabled: hasSchedule,
       reminderStages: {},
+      ...extra,
     };
     commitData({ ...data, tasks: [newItem, ...data.tasks] });
+  };
+
+  const handleTogglePlayTask = (taskId: string) => {
+    if (activeTaskId === taskId) {
+      setIsTracking((prev) => !prev);
+    } else {
+      setActiveTaskId(taskId);
+      setIsTracking(true);
+    }
+  };
+
+  const handleAddTrackedTime = (taskId: string, deltaMs: number) => {
+    setData((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId ? { ...t, timeSpentMs: (t.timeSpentMs || 0) + deltaMs } : t
+        ),
+      };
+    });
   };
 
   const handleUpdateTask = (updated: TaskItem) => {
@@ -507,7 +564,12 @@ export const App: React.FC = () => {
         <WidgetView
           data={data}
           quickCaptureTrigger={quickCaptureTrigger}
-          onAddTask={(listId, title, dueDate, dueTime) => handleAddTask(listId, title, dueDate, dueTime)}
+          activeTaskId={activeTaskId}
+          isTracking={isTracking}
+          onTogglePlayTask={handleTogglePlayTask}
+          onAddTask={(listId, title, dueDate, dueTime, extra) =>
+            handleAddTask(listId, title, dueDate, dueTime, extra)
+          }
           onUpdateTask={handleUpdateTask}
           onToggleTask={handleToggleTask}
           onDeleteTask={handleDeleteTask}
@@ -525,6 +587,22 @@ export const App: React.FC = () => {
         <AppView
           data={data}
           quickCaptureTrigger={quickCaptureTrigger}
+          activeTaskId={activeTaskId}
+          isTracking={isTracking}
+          onSelectActiveTask={setActiveTaskId}
+          onToggleTracking={() => {
+            if (activeTaskId) {
+              setIsTracking((v) => !v);
+            } else {
+              const firstPending = data.tasks.find((t) => !t.completed);
+              if (firstPending) {
+                setActiveTaskId(firstPending.id);
+                setIsTracking(true);
+              }
+            }
+          }}
+          onTogglePlayTask={handleTogglePlayTask}
+          onAddTrackedTime={handleAddTrackedTime}
           onAddList={handleAddList}
           onDeleteList={handleDeleteList}
           onAddTask={handleAddTask}

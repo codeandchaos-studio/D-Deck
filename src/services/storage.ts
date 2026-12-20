@@ -54,7 +54,7 @@ function syncAndroidWidgetBridge(data: DeckData): void {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  theme: 'obsidian',
+  theme: 'spDark',
   notificationTheme: 'match',
   notificationSound: 'fluent',
   notificationsEnabled: true,
@@ -72,22 +72,91 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoHideWidgetOverApps: true,
   widgetOpacity: 100,
   widgetSnapCorner: 'top-right',
-  defaultStartupList: 'inbox',
+  defaultStartupList: '__today',
   shortcutToggleWidget: 'CommandOrControl+Shift+D',
   shortcutSwitchMode: 'CommandOrControl+Shift+E',
   shortcutQuickCapture: 'CommandOrControl+Shift+N',
   autoBackupOnUpdate: true,
   lowPowerMode: false,
+  pomodoroWorkMin: 25,
+  pomodoroBreakMin: 5,
+  focusModeDefault: 'pomodoro',
 };
 
-// Strictly zero dummy or generic sample tasks — starts clean with Quick Tasks list ready
+export function formatDurationShort(ms?: number): string {
+  if (!ms || ms <= 0) return '0m';
+  const totalSec = Math.floor(ms / 1000);
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  if (mins > 0) return `${mins}m`;
+  return `${secs}s`;
+}
+
+export function parseQuickTaskSyntax(raw: string): {
+  title: string;
+  dueDate?: string;
+  dueTime?: string;
+  timeEstimateMs?: number;
+  tagIds: string[];
+} {
+  let working = raw.trim();
+  let dueDate: string | undefined;
+  let dueTime: string | undefined;
+  let timeEstimateMs: number | undefined;
+  const tagIds: string[] = [];
+
+  if (/\B@tomorrow\b/i.test(working)) {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    dueDate = formatLocalDate(d);
+    working = working.replace(/\B@tomorrow\b/gi, '').trim();
+  } else if (/\B@today\b/i.test(working)) {
+    dueDate = formatLocalDate(new Date());
+    working = working.replace(/\B@today\b/gi, '').trim();
+  }
+
+  const estMatch = working.match(/\B~(\d+(?:\.\d+)?)\s*(h|m)\b/i);
+  if (estMatch) {
+    const val = parseFloat(estMatch[1]);
+    const unit = estMatch[2].toLowerCase();
+    timeEstimateMs = Math.round(val * (unit === 'h' ? 3600000 : 60000));
+    working = working.replace(estMatch[0], '').trim();
+  }
+
+  const tags = working.match(/(?:^|\s)(#[a-zA-Z0-9_-]+)/g);
+  if (tags) {
+    for (const tg of tags) {
+      const clean = tg.trim().replace(/^#/, '');
+      if (clean && !tagIds.includes(clean)) tagIds.push(clean);
+    }
+    working = working.replace(/(?:^|\s)#[a-zA-Z0-9_-]+/g, ' ').trim();
+  }
+
+  const detected = detectOptionalTime(working);
+  if (detected) {
+    dueTime = detected;
+  }
+
+  return {
+    title: working.replace(/\s{2,}/g, ' ').trim() || raw.trim(),
+    dueDate,
+    dueTime,
+    timeEstimateMs,
+    tagIds,
+  };
+}
+
+// Strictly zero dummy or generic sample tasks — starts clean with Inbox ready
 export const DEFAULT_DATA: DeckData = {
   schemaVersion: CURRENT_SCHEMA_VERSION,
   lists: [
     {
       id: 'inbox',
-      name: 'Quick Tasks',
-      icon: '⚡',
+      name: 'Inbox',
+      icon: '📥',
+      color: '#29A1AA',
       createdAt: new Date().toISOString(),
     },
   ],
@@ -147,12 +216,20 @@ export function sanitizeData(raw: Partial<DeckData> | Record<string, unknown> | 
         title: t.title || 'Untitled item',
         notes: t.notes ?? t.description,
         completed: Boolean(t.completed),
+        pinned: t.pinned,
+        order: t.order,
         createdAt: t.createdAt || new Date().toISOString(),
         completedAt: t.completedAt,
         dueDate: t.dueDate,
         dueTime: t.dueTime,
         reminderEnabled: t.reminderEnabled,
         reminderStages: t.reminderStages,
+        subTasks: Array.isArray(t.subTasks) ? t.subTasks : undefined,
+        timeEstimateMs: t.timeEstimateMs,
+        timeSpentMs: t.timeSpentMs,
+        tagIds: Array.isArray(t.tagIds) ? t.tagIds : undefined,
+        boardStatus: t.boardStatus,
+        inToday: t.inToday,
       };
     });
     lists = Array.from(listMap.values());

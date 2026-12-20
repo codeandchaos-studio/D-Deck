@@ -1,17 +1,26 @@
 export type ThemeKey =
+  | 'spDark'
+  | 'spLight'
+  | 'darkBase'
+  | 'glass'
+  | 'velvet'
+  | 'catppuccin'
+  | 'dracula'
+  | 'nord'
+  | 'everforest'
+  | 'plainspace'
+  | 'zen'
+  | 'transparent'
+  | 'translucent'
   | 'obsidian'
   | 'taskeeLime'
   | 'graphite'
   | 'slate'
-  | 'nord'
   | 'evergreen'
   | 'espresso'
   | 'cobaltIce'
   | 'proClean'
-  | 'light'
-  | 'glass'
-  | 'transparent'
-  | 'translucent';
+  | 'light';
 
 export type NotificationTheme = 'match' | 'amber' | 'clean' | 'dark';
 
@@ -24,11 +33,19 @@ export type LaunchMode = 'app' | 'install' | 'uninstall' | 'updated';
 export type StartMode = 'widget' | 'app' | 'tray';
 export type CloseBehavior = 'tray' | 'widget';
 export type WidgetSnapCorner = 'top-right' | 'bottom-right' | 'top-left' | 'remember';
+export type FocusModeType = 'pomodoro' | 'countdown' | 'flowtime';
+export type BoardStatus = 'todo' | 'inProgress' | 'done';
 
 export interface UpdateProgress {
   percent: number;
   downloadedMb: string;
   totalMb: string;
+}
+
+export interface SubTask {
+  id: string;
+  title: string;
+  completed: boolean;
 }
 
 export interface NoteItem {
@@ -44,6 +61,7 @@ export interface TaskList {
   id: string;
   name: string;
   icon: string;
+  color?: string;
   createdAt: string;
 }
 
@@ -67,6 +85,12 @@ export interface TaskItem {
   dueTime?: string; // HH:mm (strictly optional)
   reminderEnabled?: boolean;
   reminderStages?: ReminderStages;
+  subTasks?: SubTask[];
+  timeEstimateMs?: number;
+  timeSpentMs?: number;
+  tagIds?: string[];
+  boardStatus?: BoardStatus;
+  inToday?: boolean;
 }
 
 export interface AppSettings {
@@ -99,6 +123,9 @@ export interface AppSettings {
   autoBackupOnUpdate: boolean;
   syncFolderPath?: string;
   lowPowerMode?: boolean;
+  pomodoroWorkMin?: number;
+  pomodoroBreakMin?: number;
+  focusModeDefault?: FocusModeType;
 }
 
 export interface DeckData {
