@@ -4,9 +4,19 @@
 
 # D-Deck
 
-A clean, distraction-free desktop to-do widget engineered for computers, laptops, and workstations (Windows available now, macOS releasing shortly) with continuous audio reminders, a sprint timer, and daily protocol auto-reset.
+A clean, distraction-free task manager, time tracker, and desktop HUD widget for **Windows** and **Android** (macOS, iOS, and Linux releasing shortly) — 100% offline with Focus Mode timers, Planner, Schedule, Kanban Boards, Notes Deck, and 3-stage custom-audio reminders.
 
 **Built by Code & Chaos — We Built Stuff**
+
+<p align="center">
+  <a href="docs/media/d-deck-promo.mp4">
+    <img src="docs/media/d-deck-promo.gif" alt="D-Deck Promo Preview" width="800" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="docs/media/d-deck-promo.mp4">▶ Watch full 1080p promo video (MP4)</a>
+</p>
 
 ## Why we built this
 
@@ -29,38 +39,38 @@ Most to-do apps send a single quiet notification that is easy to miss. D-Deck ke
 - **On time**: Notification chime right when your task starts.
 - **Every minute after**: Keeps chiming every minute until you mark the task complete or snooze it. Once you check it off, it stops immediately.
 
-### Focus Flow Sprint Timer
-- A 1-click countdown timer built right into the widget header (15m, 25m, 45m, 60m).
-- Great for coding sprints, quick gaming sessions, or reading breaks. Soft audio chime when your time is up.
+### Focus Mode & Time Tracking
+- Full-screen Focus Mode with **Pomodoro**, **Countdown** (15m, 25m, 45m, 60m), and **Flowtime** stopwatch modes.
+- Track active work time directly per task from the header playbar or task rows.
 
-### Daily Protocol Auto-Reset
-- Mark everyday tasks (like workouts, hydration, or daily reviews) as a **Daily Protocol**.
-- When you finish them, check them off. At midnight, completed protocols automatically reset back to unchecked for the next day, so you never have to re-type them.
+### Today, Planner, Schedule, Boards & Notes Deck
+- Organize daily tasks in **Today**, sort by **Planner** buckets, view your day on the **Schedule** timeline, track stages on **Kanban Boards**, and jot quick cards in **Notes Deck**.
+- Replicate-ready dark, light, glass, and palette themes across both Windows and Android.
 
-### Freeform Tags & Fast Search
-- No rigid folders. Tag your tasks however you want (e.g. `coding`, `gaming`, `gym`, `work`) and filter through them in seconds.
+### Custom Lists, Tags & Search
+- Organize tasks into custom lists or Projects (`Inbox`, `Movies`, `Books`, `Work`) with optional `#tags` and fast search.
 
 ### 100% Offline & Private
 - No cloud accounts, no sign-ups, and zero background telemetry.
-- Everything stays on your machine, saved in `%APPDATA%/d-deck/d-deck-data.json`.
-- Includes 1-click data export and backup anytime you want.
+- Everything stays on your machine, saved locally in JSON (`d-deck-data.json`) with rolling auto-backups.
+- Includes 1-click JSON export and backup anytime you want.
 
 ## Platform Support
 
-D-Deck is designed and engineered exclusively for desktop computers, laptops, and workstations:
 - **Windows 10 / 11**: Fully supported (Setup Installer & Zero-Install Portable `.exe`).
-- **macOS**: In active development — releasing shortly.
-- *Notice*: D-Deck is built purely for computer displays where deep work, development, and gaming happen. There is no mobile or Android companion app.
+- **Android**: Native Flutter app with interactive Home & Lock Screen widget, Focus Mode, exact alarms, and custom audio alerts (`D-Deck-Android-*.apk`).
+- **macOS, iOS & Linux**: Planned for upcoming releases.
 
 ## How to get it
 
 No need to clone repositories or build code. Just download the app and enjoy:
 
 1. Head over to the **[GitHub Releases Page](https://github.com/codeandchaos-studio/D-Deck/releases)**.
-2. Download either:
-   - **`D-Deck-Setup-*.exe`**: Recommended installer. Adds desktop and startup shortcuts.
-   - **`D-Deck-Portable-*.exe`**: Standalone portable version. Just double-click and run directly from anywhere (USB drive, Desktop, or Downloads).
-3. Open the app, press `Ctrl+Shift+D` to show or hide it, and you're good to go.
+2. Download the build for your device:
+   - **`D-Deck-Setup-*.exe`**: Recommended Windows installer. Adds desktop and startup shortcuts.
+   - **`D-Deck-Portable-*.exe`**: Standalone Windows portable binary. Double-click and run from any folder or USB drive.
+   - **`D-Deck-Android-*.apk`**: Signed Android package with Home & Lock screen widget support.
+3. On Windows, press `Ctrl+Shift+D` anytime to show or hide the compact desktop widget.
 
 You can also check out our official studio website at [https://codeandchaos.dpdns.org/](https://codeandchaos.dpdns.org/).
 
