@@ -6,9 +6,11 @@ import {
   applyUpdateAndRestart,
   installDownloadedAndroidApk,
   isAndroidDevice,
+  isMsixPackaged,
   listenUpdateComplete,
   listenUpdateError,
   listenUpdateProgress,
+  openMicrosoftStorePage,
   startInAppUpdate,
 } from '../../services/platform';
 import { ThreeAmbientCanvas } from '../ThreeAmbientCanvas';
@@ -35,6 +37,11 @@ export const PatchNoticeModal: React.FC<PatchNoticeModalProps> = ({
     totalMb: '6.0',
   });
   const [errMsg, setErrMsg] = useState('');
+  const [isStorePackaged, setIsStorePackaged] = useState(false);
+
+  useEffect(() => {
+    isMsixPackaged().then(setIsStorePackaged).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
@@ -119,6 +126,11 @@ export const PatchNoticeModal: React.FC<PatchNoticeModalProps> = ({
 
   const handleDownloadAndInstall = async () => {
     sfx.playClick();
+    if (isStorePackaged || (await isMsixPackaged())) {
+      await openMicrosoftStorePage();
+      onClose();
+      return;
+    }
     setStage('downloading');
     setErrMsg('');
     const winUrl = updateInfo.portableUrl || updateInfo.installerUrl || updateInfo.downloadUrl;
@@ -310,7 +322,7 @@ export const PatchNoticeModal: React.FC<PatchNoticeModalProps> = ({
               style={{ background: theme.accent, color: theme.accentText }}
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download Now</span>
+              <span>{isStorePackaged ? 'Update via Microsoft Store' : 'Download Now'}</span>
             </button>
           )}
         </div>

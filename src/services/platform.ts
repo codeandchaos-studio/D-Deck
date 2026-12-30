@@ -19,6 +19,34 @@ export function isAndroidDevice(): boolean {
   return /android/i.test(navigator.userAgent || '');
 }
 
+export const STORE_PRODUCT_ID = '9P1PFNB1KKRX';
+export const STORE_PDP_URI = 'ms-windows-store://pdp/?productid=9P1PFNB1KKRX';
+export const STORE_WEB_URL = 'https://apps.microsoft.com/detail/9P1PFNB1KKRX';
+
+let cachedMsixPackaged: boolean | null = null;
+
+export async function isMsixPackaged(): Promise<boolean> {
+  if (!isTauriRuntime() || isAndroidDevice()) return false;
+  if (cachedMsixPackaged !== null) return cachedMsixPackaged;
+  try {
+    cachedMsixPackaged = await invoke<boolean>('is_msix_packaged');
+    return cachedMsixPackaged;
+  } catch {
+    cachedMsixPackaged = false;
+    return false;
+  }
+}
+
+export async function openMicrosoftStorePage(): Promise<void> {
+  if (isTauriRuntime()) {
+    try {
+      await openShell(STORE_PDP_URI);
+      return;
+    } catch {}
+  }
+  await openExternalUrl(STORE_WEB_URL);
+}
+
 export async function getLaunchMode(): Promise<LaunchMode> {
   if (!isTauriRuntime() || isAndroidDevice()) return 'app';
   try {
@@ -101,6 +129,10 @@ export async function startInAppUpdate(
   }
 
   if (!isTauriRuntime()) return false;
+  if (await isMsixPackaged()) {
+    await openMicrosoftStorePage();
+    return true;
+  }
   return await invoke<boolean>('start_in_app_update', { url: windowsUrl });
 }
 

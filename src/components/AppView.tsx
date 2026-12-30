@@ -81,7 +81,9 @@ import {
   getDataStorageInfo,
   importLegacyV2Data,
   isAndroidDevice,
+  isMsixPackaged,
   openExternalUrl,
+  openMicrosoftStorePage,
   pickCustomSoundFile,
   pickSyncFolder,
   pinAndroidWidgetToHome,
@@ -214,6 +216,11 @@ export const AppView: React.FC<AppViewProps> = ({
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available'>('idle');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isPatchModalOpen, setIsPatchModalOpen] = useState(false);
+  const [isStorePackaged, setIsStorePackaged] = useState(false);
+
+  useEffect(() => {
+    isMsixPackaged().then(setIsStorePackaged).catch(() => {});
+  }, []);
   const [androidStatusMsg, setAndroidStatusMsg] = useState('');
   const [capturingShortcut, setCapturingShortcut] = useState<'toggle' | 'switch' | 'capture' | null>(null);
   const [shortcutMsg, setShortcutMsg] = useState('');
@@ -335,6 +342,10 @@ export const AppView: React.FC<AppViewProps> = ({
 
   const handleManualUpdateCheck = async () => {
     sfx.playClick();
+    if (isStorePackaged || (await isMsixPackaged())) {
+      await openMicrosoftStorePage();
+      return;
+    }
     setUpdateStatus('checking');
     const info = await checkUpdates();
     setUpdateInfo(info);
@@ -1580,7 +1591,15 @@ export const AppView: React.FC<AppViewProps> = ({
                     <button type="button" disabled={updateStatus === 'checking'} onClick={handleManualUpdateCheck} className="mt-2 text-[11px] flex items-center gap-1 font-medium text-left" style={{ color: theme.accent }}>
                       <RotateCcw className={`w-3 h-3 ${updateStatus === 'checking' ? 'animate-spin' : ''}`} />
                       <span>
-                        {updateStatus === 'checking' ? 'Checking GitHub...' : updateStatus === 'available' ? 'Update available!' : updateStatus === 'latest' ? 'Up to date' : 'Check for updates'}
+                        {isStorePackaged
+                          ? 'Managed by Microsoft Store'
+                          : updateStatus === 'checking'
+                          ? 'Checking GitHub...'
+                          : updateStatus === 'available'
+                          ? 'Update available!'
+                          : updateStatus === 'latest'
+                          ? 'Up to date'
+                          : 'Check for updates'}
                       </span>
                     </button>
                   </div>

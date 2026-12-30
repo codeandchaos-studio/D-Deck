@@ -54,11 +54,20 @@ jobs:
           Copy-Item "src-tauri/target/release/d-deck.exe" "release/windows/D-Deck-Portable-$ver.exe" -Force
           Copy-Item "src-tauri/target/release/d-deck.exe" "release/windows/D-Deck-Setup-$ver.exe" -Force
 
-      - name: Upload Windows Binaries
+      - name: Package Microsoft Store MSIX (Unsigned for Partner Center)
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name || inputs.release_version }}"
+          $ver = $tag -replace '^v', ''
+          ./scripts/package-msix.ps1 -Version "$ver"
+
+      - name: Upload Windows Binaries & MSIX
         uses: actions/upload-artifact@v4
         with:
           name: d-deck-windows
-          path: release/windows/*.exe
+          path: |
+            release/windows/*.exe
+            release/windows/*.msix
 
   build-android:
     name: Build Android APK
@@ -163,6 +172,7 @@ jobs:
         with:
           files: |
             artifacts/d-deck-windows/*.exe
+            artifacts/d-deck-windows/*.msix
             artifacts/d-deck-android/*.apk
           body_path: RELEASE_NOTES.md
           generate_release_notes: false

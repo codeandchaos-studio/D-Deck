@@ -319,7 +319,95 @@ impl Default for RuntimeState {
 #[cfg(desktop)]
 pub struct SharedRuntimeState(pub Arc<Mutex<RuntimeState>>);
 
+fn detect_msix_packaged() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentPackageFullName(
+                package_full_name_length: *mut u32,
+                package_full_name: *mut u16,
+            ) -> i32;
+        }
+        let mut len: u32 = 0;
+        let rc = unsafe { GetCurrentPackageFullName(&mut len, std::ptr::null_mut()) };
+        return rc == 0 || rc == 122;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn prepare_windows_webview2_runtime() {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    // Ensure WebView2 writes profile state to LocalAppData rather than read-only package folders.
+    if detect_msix_packaged() && env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+        if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
+            let wv_dir = PathBuf::from(local_app_data)
+                .join("com.codeandchaos.ddeck")
+                .join("EBWebView");
+            let _ = fs::create_dir_all(&wv_dir);
+            env::set_var("WEBVIEW2_USER_DATA_FOLDER", wv_dir);
+        }
+    }
+
+    // Verify Microsoft Edge WebView2 Evergreen Runtime availability on older Windows 10 systems.
+    let mut has_webview2 = false;
+    for key in [
+        r"HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+        r"HKLM\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+        r"HKCU\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+    ] {
+        if let Ok(out) = Command::new("reg")
+            .args(["query", key, "/v", "pv"])
+            .creation_flags(0x08000000)
+            .output()
+        {
+            if out.status.success() {
+                has_webview2 = true;
+                break;
+            }
+        }
+    }
+
+    if !has_webview2 {
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBoxW(
+                hwnd: *mut std::ffi::c_void,
+                text: *const u16,
+                caption: *const u16,
+                u_type: u32,
+            ) -> i32;
+        }
+        let msg: Vec<u16> = "D-Deck requires the Microsoft Edge WebView2 Runtime.\n\nOpen the official Microsoft WebView2 download page now?\0"
+            .encode_utf16()
+            .collect();
+        let cap: Vec<u16> = "D-Deck Runtime Check\0".encode_utf16().collect();
+        // MB_YESNO (0x04) | MB_ICONINFORMATION (0x40), IDYES = 6
+        let choice = unsafe { MessageBoxW(std::ptr::null_mut(), msg.as_ptr(), cap.as_ptr(), 0x44) };
+        if choice == 6 {
+            let _ = Command::new("cmd")
+                .args([
+                    "/C",
+                    "start",
+                    "",
+                    "https://developer.microsoft.com/en-us/microsoft-edge/webview2/",
+                ])
+                .creation_flags(0x08000000)
+                .spawn();
+        }
+    }
+}
+
 fn detect_launch_mode() -> String {
+    if detect_msix_packaged() {
+        return "app".to_string();
+    }
     let args: Vec<String> = env::args().collect();
     if args.iter().any(|a| a == "--uninstall") {
         return "uninstall".to_string();
@@ -663,6 +751,11 @@ fn load_or_migrate_deck_data(app: &AppHandle) -> Result<DeckData, String> {
 #[tauri::command]
 fn get_launch_mode() -> String {
     detect_launch_mode()
+}
+
+#[tauri::command]
+fn is_msix_packaged() -> bool {
+    detect_msix_packaged()
 }
 
 #[tauri::command]
@@ -1050,6 +1143,11 @@ fn run_custom_uninstall(app: AppHandle, delete_user_data: bool) -> Result<(), St
 
 #[tauri::command]
 fn start_in_app_update(app: AppHandle, url: String) -> Result<bool, String> {
+    if detect_msix_packaged() {
+        let _ = (app, url);
+        return Err("D-Deck updates are delivered through Microsoft Store.".to_string());
+    }
+
     create_backup_snapshot(&app, "pre-update");
 
     #[cfg(target_os = "windows")]
@@ -1146,6 +1244,11 @@ fn start_in_app_update(app: AppHandle, url: String) -> Result<bool, String> {
 
 #[tauri::command]
 fn apply_update_and_restart(app: AppHandle) -> Result<(), String> {
+    if detect_msix_packaged() {
+        let _ = app;
+        return Err("D-Deck updates are delivered through Microsoft Store.".to_string());
+    }
+
     #[cfg(target_os = "windows")]
     {
         use std::process::Command;
@@ -1895,6 +1998,9 @@ fn handle_shortcut_action(app: &AppHandle, action: &str, shared: &Arc<Mutex<Runt
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    prepare_windows_webview2_runtime();
+
     let _launch_mode = detect_launch_mode();
 
     #[allow(unused_mut)]
@@ -2303,6 +2409,7 @@ pub fn run() {
     let app = builder
         .invoke_handler(tauri::generate_handler![
             get_launch_mode,
+            is_msix_packaged,
             get_initial_view_mode,
             claim_auto_update_check,
             consume_pending_quick_capture,

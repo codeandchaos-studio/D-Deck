@@ -66,4 +66,17 @@ if (fs.existsSync(pubspecPath)) {
   );
 }
 
+// 6. src-tauri/msix/AppxManifest.xml
+const msixManifestPath = path.join(rootDir, 'src-tauri', 'msix', 'AppxManifest.xml');
+if (fs.existsSync(msixManifestPath)) {
+  const baseParts = targetVersion.split('-')[0].split('.');
+  const msixVersion = `${baseParts[0] || 0}.${baseParts[1] || 0}.${baseParts[2] || 0}.0`;
+  const manifestRaw = fs.readFileSync(msixManifestPath, 'utf8');
+  fs.writeFileSync(
+    msixManifestPath,
+    manifestRaw.replace(/(<Identity\b[^>]*\bVersion=")[^"]+(")/, `$1${msixVersion}$2`),
+    'utf8'
+  );
+}
+
 console.log(`Version sync complete: v${targetVersion}`);

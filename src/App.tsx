@@ -20,6 +20,7 @@ import {
   getInitialViewMode,
   getLaunchMode,
   isAndroidDevice,
+  isMsixPackaged,
   listenDataReloaded,
   listenNativeModeSwitch,
   listenQuickCapture,
@@ -106,8 +107,8 @@ export const App: React.FC = () => {
         setData(refreshed);
       });
 
-      // Automatic background update check once per session 7 seconds after startup
-      if (mode !== 'updated' && (await claimAutoUpdateCheck())) {
+      // Automatic background update check once per session 7 seconds after startup (yields when packaged via Microsoft Store)
+      if (mode !== 'updated' && !(await isMsixPackaged()) && (await claimAutoUpdateCheck())) {
         updateTimer = setTimeout(async () => {
           try {
             const info = await checkUpdates();
