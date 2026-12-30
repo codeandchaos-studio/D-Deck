@@ -18,6 +18,8 @@ jobs:
   build-windows:
     name: Build Windows (Setup & Portable)
     runs-on: windows-latest
+    env:
+      HAS_PARTNER_CENTER_CREDS: ${{ secrets.PARTNER_CENTER_CLIENT_ID != '' }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -70,11 +72,11 @@ jobs:
             release/windows/*.msix
 
       - name: Setup Microsoft Store CLI
-        if: ${{ secrets.PARTNER_CENTER_CLIENT_ID != '' }}
+        if: env.HAS_PARTNER_CENTER_CREDS == 'true'
         uses: microsoft/microsoft-store-apppublisher@v1.4
 
       - name: Publish to Microsoft Store
-        if: ${{ secrets.PARTNER_CENTER_CLIENT_ID != '' }}
+        if: env.HAS_PARTNER_CENTER_CREDS == 'true'
         shell: pwsh
         env:
           PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
