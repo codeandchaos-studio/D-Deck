@@ -18,8 +18,6 @@ jobs:
   build-windows:
     name: Build Windows (Setup & Portable)
     runs-on: windows-latest
-    env:
-      HAS_PARTNER_CENTER_CREDS: ${{ secrets.PARTNER_CENTER_CLIENT_ID != '' }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -70,35 +68,6 @@ jobs:
           path: |
             release/windows/*.exe
             release/windows/*.msix
-
-      - name: Setup Microsoft Store CLI
-        if: env.HAS_PARTNER_CENTER_CREDS == 'true'
-        uses: microsoft/microsoft-store-apppublisher@v1.4
-
-      - name: Publish to Microsoft Store
-        if: env.HAS_PARTNER_CENTER_CREDS == 'true'
-        shell: pwsh
-        env:
-          PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
-          PARTNER_CENTER_SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
-          PARTNER_CENTER_CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
-          PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
-        run: |
-          if (-not $env:PARTNER_CENTER_TENANT_ID -or -not $env:PARTNER_CENTER_SELLER_ID -or -not $env:PARTNER_CENTER_CLIENT_ID -or -not $env:PARTNER_CENTER_CLIENT_SECRET) {
-            Write-Host "::warning::Microsoft Partner Center credentials are incomplete. Skipping Microsoft Store publish."
-            exit 0
-          }
-          $tag = "${{ github.ref_name || inputs.release_version }}"
-          $ver = $tag -replace '^v', ''
-          $msixPath = (Resolve-Path "release/windows/D-Deck-Store-$ver.msix").Path
-          msstore reconfigure `
-            --tenantId "$env:PARTNER_CENTER_TENANT_ID" `
-            --sellerId "$env:PARTNER_CENTER_SELLER_ID" `
-            --clientId "$env:PARTNER_CENTER_CLIENT_ID" `
-            --clientSecret "$env:PARTNER_CENTER_CLIENT_SECRET"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          msstore publish -i "$msixPath" -id 9P1PFNB1KKRX
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   build-android:
     name: Build Android APK
